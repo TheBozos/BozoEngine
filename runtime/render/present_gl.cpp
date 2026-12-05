@@ -2414,8 +2414,16 @@ void main()
         bool touched[Material::kAuxiliaryImages] = {};
         uint8_t drawingTarget = 0;
         bool drawingFrameDepth = false;
+        // The frame's commands go to the GPU in pieces: a flush before the first batch and every 256 after it. Sent
+        // whole at the swap, NVIDIA's driver (595.97) hung the GPU on some frames (a TDR, the display driver reset, the
+        // process ended in nvoglv64.dll with 0xC0000409): Steambot's first frames after a state load, about 1,300
+        // batches with the textures' first uploads, 6 runs of 6 from one state. Any one flush inside the frame stopped
+        // it (none of 10, with the flush before batch 0, 600, or every batch).
+        g.Flush();
         for (size_t index = 0; index < frame->batches.size(); ++index)
         {
+            if (index != 0u && index % 256u == 0u)
+                g.Flush();
             const Batch &batch = frame->batches[index];
             const float *matrix = !s_lerped.empty() && s_lerped[index].use ? s_lerped[index].matrix : batch.matrix;
             const Material &m = batch.material;

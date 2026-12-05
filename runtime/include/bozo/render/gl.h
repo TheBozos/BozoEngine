@@ -99,6 +99,7 @@ namespace bozo::render::gl
     X(void, ReadPixels, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels))    \
     X(void, GetIntegerv, (GLenum name, GLint *data))                                                                   \
     X(void, Finish, (void))                                                                                          \
+    X(void, Flush, (void))                                                                                           \
     X(GLsync, FenceSync, (GLenum condition, GLbitfield flags))                                                       \
     X(GLenum, ClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout))                                     \
     X(void, DeleteSync, (GLsync sync))                                                                               \
