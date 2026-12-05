@@ -650,6 +650,21 @@ namespace bozo::app
             g_reportPath = writeReport(first);
             std::string stack = "\nStack (addr2line -f -C -e <exe> <address in parentheses>):\n";
             CONTEXT context = g_context;
+            // A call through a null pointer faults at address 0, which no unwind data covers: the call's return
+            // address is still at the stack pointer, so the walk starts from the caller.
+            if (!context.Rip)
+            {
+                DWORD64 returnAddress = 0;
+                SIZE_T read = 0;
+                if (ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(context.Rsp), &returnAddress,
+                                      sizeof(returnAddress), &read) &&
+                    read == sizeof(returnAddress))
+                {
+                    stack += "  (called through a null pointer from the next frame)\n";
+                    context.Rip = returnAddress;
+                    context.Rsp += 8;
+                }
+            }
             for (int frame = 0; frame < 48 && context.Rip; ++frame)
             {
                 stack += "  #" + std::to_string(frame) + " " + describeAddress(context.Rip) + "\n";
