@@ -312,13 +312,41 @@ namespace bozo::app
         Panel panel;
         if (options.panel)
             panel.init(window, context);
-        const auto saveState = [save = game.saveState](int slot)
+        // Paused (the Pause key), a save or load waits for the game's next safe point: the game runs two frames for it
+        // and holds again (the state is the paused picture's next frame).
+        const auto letStateThrough = []
+        {
+            if (FramePacer::userPause().load(std::memory_order_acquire))
+                FramePacer::pauseSteps().fetch_add(2u, std::memory_order_acq_rel);
+        };
+        const auto saveState = [save = game.saveState, letStateThrough](int slot)
         {
             save(slot);
             g_pictureSlot.store(slot, std::memory_order_relaxed);
+            letStateThrough();
+        };
+        const auto loadState = [load = game.loadState, letStateThrough](int slot)
+        {
+            load(slot);
+            letStateThrough();
+        };
+        // The player's pause: the game holds at its frame end (FramePacer::userPause), the window keeps presenting its
+        // last picture (F12 takes it as it is); F10 then advances one frame.
+        const auto togglePause = []
+        {
+            const bool paused = !FramePacer::userPause().load(std::memory_order_acquire);
+            FramePacer::pauseSteps().store(0u, std::memory_order_release);
+            FramePacer::userPause().store(paused, std::memory_order_release);
+            std::fprintf(stderr, "[window] %s\n", paused ? "paused" : "resumed");
+            notify(paused ? "Paused (Pause: resume, F10: next frame)" : "Resumed");
+        };
+        const auto frameAdvance = []
+        {
+            if (FramePacer::userPause().load(std::memory_order_acquire))
+                FramePacer::pauseSteps().fetch_add(1u, std::memory_order_acq_rel);
         };
         if (game.saveState && game.loadState)
-            registerStateTab(saveState, game.loadState);
+            registerStateTab(saveState, loadState);
         registerProfilerTab();
         profiler::registerThread("window"); // (this thread: the draw lists, the present)
         if (!normalPriority())
@@ -439,7 +467,11 @@ namespace bozo::app
                     if (event.key.scancode == SDL_SCANCODE_F5 && game.saveState)
                         saveState(stateSlot());
                     else if (event.key.scancode == SDL_SCANCODE_F7 && game.loadState)
-                        game.loadState(stateSlot());
+                        loadState(stateSlot());
+                    else if (event.key.scancode == SDL_SCANCODE_PAUSE)
+                        togglePause();
+                    else if (event.key.scancode == SDL_SCANCODE_F10)
+                        frameAdvance();
                     else if (event.key.scancode == SDL_SCANCODE_F6 && game.saveState)
                     {
                         setStateSlot(stateSlot() + ((event.key.mod & SDL_KMOD_SHIFT) ? -1 : 1));
@@ -599,7 +631,11 @@ namespace bozo::app
                 if ((pressed & bit(input::SaveState)) && game.saveState)
                     saveState(stateSlot());
                 if ((pressed & bit(input::LoadState)) && game.loadState)
-                    game.loadState(stateSlot());
+                    loadState(stateSlot());
+                if (pressed & bit(input::Pause))
+                    togglePause();
+                if (pressed & bit(input::FrameAdvance))
+                    frameAdvance();
             }
             if (thread.done.load(std::memory_order_acquire))
                 break;
@@ -1001,6 +1037,7 @@ namespace bozo::app
                          static_cast<unsigned long long>(frames), span, span > 0.0 ? frames / span : 0.0);
         }
         FramePacer::backgroundHold().store(false, std::memory_order_release); // a held game must reach its stop
+        FramePacer::userPause().store(false, std::memory_order_release);
         FramePacer::speedPercent().store(100u, std::memory_order_relaxed);
         game.stop();
         int result = 0;

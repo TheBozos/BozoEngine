@@ -44,6 +44,14 @@ if(MINGW)
 endif()
 add_test(NAME profiler COMMAND bozo-profiler-tests)
 
+# The player's pause (bozo/app/frame_pacer.h): a paced game holds, each step lets one frame through.
+add_executable(bozo-frame-pacer-pause-tests app/frame_pacer_pause_tests.cpp)
+target_link_libraries(bozo-frame-pacer-pause-tests PRIVATE bozo_runtime_core)
+if(MINGW)
+  target_link_options(bozo-frame-pacer-pause-tests PRIVATE -static)
+endif()
+add_test(NAME frame_pacer_pause COMMAND bozo-frame-pacer-pause-tests)
+
 # The runtime core (runtime/): guest memory views, the function table and overrides, COP0 Status.
 add_executable(bozo-runtime-tests runtime/runtime_tests.cpp)
 target_link_libraries(bozo-runtime-tests PRIVATE bozo_runtime_core)

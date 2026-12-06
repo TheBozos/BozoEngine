@@ -28,13 +28,14 @@ namespace bozo::app::input
 
     // The PS2 side: the 16 buttons, then the two sticks' four directions; then the window's own (windowActions, any
     // player's binding counts): fast forward while held (FramePacer::speedPercent; ` and the touchpad click by default),
-    // the settings window (F2's; the gamepad's middle button by default), save and load a state (F5 / F7's; unbound).
+    // the settings window (F2's; the gamepad's middle button by default), save and load a state (F5 / F7's; unbound),
+    // pause and the paused game's frame advance (the Pause key's and F10's; unbound).
     enum Action : int
     {
         Up, Down, Left, Right, Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select,
         LeftStickLeft, LeftStickRight, LeftStickUp, LeftStickDown,
         RightStickLeft, RightStickRight, RightStickUp, RightStickDown,
-        FastForward, SettingsWindow, SaveState, LoadState,
+        FastForward, SettingsWindow, SaveState, LoadState, Pause, FrameAdvance,
         ActionCount
     };
     constexpr int kFirstWindowAction = FastForward;

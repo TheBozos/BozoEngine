@@ -54,6 +54,33 @@ public:
         return hold;
     }
 
+    // Any thread: the player's pause (the window's Pause key): while set a paced game holds at its frame end like the
+    // background hold, except for the frames pauseSteps() lets through (one each, counted down at the frame end): the
+    // window's frame advance, and the frames a save or load requested while paused needs to reach its safe point.
+    static std::atomic<bool> &userPause() noexcept
+    {
+        static std::atomic<bool> pause{false};
+        return pause;
+    }
+    static std::atomic<uint32_t> &pauseSteps() noexcept
+    {
+        static std::atomic<uint32_t> steps{0};
+        return steps;
+    }
+    // Whether the game holds now: the background hold, or the player's pause with no step left (a step is taken).
+    static bool takeHold() noexcept
+    {
+        if (backgroundHold().load(std::memory_order_acquire))
+            return true;
+        if (!userPause().load(std::memory_order_acquire))
+            return false;
+        uint32_t steps = pauseSteps().load(std::memory_order_acquire);
+        while (steps != 0u && !pauseSteps().compare_exchange_weak(steps, steps - 1u, std::memory_order_acq_rel))
+        {
+        }
+        return steps == 0u;
+    }
+
     // Any thread: fast forward, the game's speed in percent of the cap (100 normal, 300 three times as fast, 0 as fast
     // as the host makes frames). Set by the window while the player holds its key (video::Settings::fastForward). A
     // paced game's frames are held to the cap times this, and each counts as one period of the cap (the step returned:
@@ -91,9 +118,9 @@ public:
         const uint32_t speed = m_paced.load(std::memory_order_relaxed) ? speedPercent().load(std::memory_order_relaxed) : 100u;
         const bool fast = speed != 100u && baseCap != 0u;
         const uint32_t cap = !fast ? baseCap : speed == 0u ? 0u : std::max<uint32_t>(1u, baseCap * speed / 100u);
-        if (m_paced.load(std::memory_order_relaxed) && backgroundHold().load(std::memory_order_acquire))
+        if (m_paced.load(std::memory_order_relaxed) && takeHold())
         {
-            while (backgroundHold().load(std::memory_order_acquire))
+            while (takeHold())
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             // Back on the schedule from now, the pause not counted as the game's time (nor as a frame's work).
             m_previous = Clock::now() - std::chrono::duration_cast<Clock::duration>(

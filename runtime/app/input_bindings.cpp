@@ -105,12 +105,13 @@ namespace bozo::app::input
             "up", "down", "left", "right", "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3",
             "r3", "start", "select", "left_stick_left", "left_stick_right", "left_stick_up", "left_stick_down",
             "right_stick_left", "right_stick_right", "right_stick_up", "right_stick_down", "fast_forward", "settings_window",
-            "save_state", "load_state"};
+            "save_state", "load_state", "pause", "frame_advance"};
         const char *const kActionLabels[ActionCount] = {
             "Up", "Down", "Left", "Right", "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3",
             "R3", "Start", "Select", "Left stick left", "Left stick right", "Left stick up", "Left stick down",
             "Right stick left", "Right stick right", "Right stick up", "Right stick down", "Fast forward (held)",
-            "Settings window (F2)", "Save state (F5)", "Load state (F7)"};
+            "Settings window (F2)", "Save state (F5)", "Load state (F7)",
+            "Pause (Pause key)", "Frame advance (F10, paused)"};
         // The PS2 buttons in Action order for the 16 buttons.
         const uint16_t kButtonBits[16] = {libs::kPadUp,  libs::kPadDown, libs::kPadLeft,  libs::kPadRight,
                                           libs::kPadCross, libs::kPadCircle, libs::kPadSquare, libs::kPadTriangle,
