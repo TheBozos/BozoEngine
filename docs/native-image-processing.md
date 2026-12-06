@@ -34,6 +34,16 @@ leave existing frame digests unchanged.
   read unfiltered. This operation excludes convolution, depth lookup and lerp
   chains. With `gsBlend`, the pass blends in the shader in bytes (any of A, B, C,
   D), as the GS would.
+- `blendDither` (a `Material` field, with `gsBlend`) blends in the shader too,
+  `(A-B)*C/128+D` rounded as `floor(x+t)`: `t` is the phase `blendDither-1`
+  (1..16, a port's frame count mod 16) in bit-reversed order, `(k+0.5)/16`, the
+  same at every pixel. Over 16 frames the rounding averages the exact value. A
+  slow fade drawn a pass a frame (`Cd*(1-FIX/128)`: A zero, B Cd, C FIX, D Cd)
+  then dims as the exact product does. Rounded to nearest by the 8-bit target it
+  stops below `64/FIX` levels (a dark picture settles to an even grey); truncated
+  as on the GS it takes a whole level a frame. The hidden video-only
+  `native_blend_dither_gpu` fixture fades a grey of 10 by FIX 6 sixteen times:
+  10 rounded to nearest, about 4.6 dithered, even across the picture.
 - `targetWidth/targetHeight` optionally set a batch's auxiliary image dimensions.
   They travel with the draw, so a later port resize cannot change earlier work.
   Existing global target sizes remain the default. A shared-depth target must

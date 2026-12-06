@@ -289,6 +289,13 @@ if(BOZO_APP)
   endif()
   add_test(NAME native_alpha_arithmetic_gpu COMMAND bozo-alpha-arithmetic-gpu-tests)
   set_tests_properties(native_alpha_arithmetic_gpu PROPERTIES LABELS "gpu")
+  add_executable(bozo-blend-dither-gpu-tests render/blend_dither_gpu_tests.cpp)
+  target_link_libraries(bozo-blend-dither-gpu-tests PRIVATE bozo_render SDL3::SDL3-static)
+  if(MINGW)
+    target_link_options(bozo-blend-dither-gpu-tests PRIVATE -static)
+  endif()
+  add_test(NAME native_blend_dither_gpu COMMAND bozo-blend-dither-gpu-tests)
+  set_tests_properties(native_blend_dither_gpu PROPERTIES LABELS "gpu")
 endif()
 
 # Unused native image definitions must not write packets; generic SDK output is retained.

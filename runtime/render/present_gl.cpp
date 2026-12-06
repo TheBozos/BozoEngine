@@ -193,6 +193,7 @@ uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
 uniform int uGsArithmetic;
 uniform int uShaderBlend;
+uniform float uBlendDither; // Material::blendDither: 0 off, else 1 + the ordered threshold's phase
 uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
 uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
@@ -340,7 +341,14 @@ void main()
         vec3 b = uBlendForm.y < 0.5 ? cs : uBlendForm.y < 1.5 ? cd : zero;
         vec3 d = uBlendForm.w < 0.5 ? cs : uBlendForm.w < 1.5 ? cd : zero;
         float c = uBlendForm.z < 0.5 ? as : uBlendForm.z < 1.5 ? ad : uBlendFix;
-        fragColor.rgb = clamp(floor((a - b) * c / 128.0) + d, 0.0, 255.0) / 255.0;
+        // Material::blendDither: rounded on the phase's threshold, the 16 in bit-reversed order (any run of frames
+        // spreads over 0..1).
+        float t = 0.0;
+        if (uBlendDither > 0.5) {
+            const int kOrder[16] = int[16](0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15);
+            t = (float(kOrder[int(uBlendDither - 0.5) & 15]) + 0.5) / 16.0;
+        }
+        fragColor.rgb = clamp(floor((a - b) * c / 128.0 + t) + d, 0.0, 255.0) / 255.0;
     }
     if (uTruncatedAlpha != 0) {
         // (Cs - Cd) x As / 128 + Cd as the GS truncates it: Cs x As / 128 less 0.499 here, + Cd x (1 - As / 128) by the
@@ -514,7 +522,7 @@ void main()
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
+                  locShaderBlend=-1,locBlendDither=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -1179,7 +1187,7 @@ void main()
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
             locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
-            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locBlendDither=g.GetUniformLocation(shader,"uBlendDither");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
             locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
@@ -2478,7 +2486,7 @@ void main()
             // A palette pass (ImageProcessing::paletteSource) is one of a game's GS image passes: its blend in bytes too.
             const bool palettePass = m.imageProcessing && m.imageProcessing->paletteSource;
             const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
-                                                   palettePass);
+                                                   palettePass || m.blendDither);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
@@ -2511,6 +2519,7 @@ void main()
                 const float form[4] = {float(m.blendA), float(m.blendB), float(m.blendC), float(m.blendD)};
                 g.Uniform4fv(gpu.locBlendForm, 1, form);
                 g.Uniform1f(gpu.locBlendFix, float(m.blendFix));
+                g.Uniform1f(gpu.locBlendDither, float(m.blendDither));
             }
             else if (truncatedAlpha)
             {

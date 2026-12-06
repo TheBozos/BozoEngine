@@ -189,6 +189,14 @@ namespace bozo::render
         // 2 fix (0x80 is 1.0). Destination alpha takes the source's, as on the GS.
         bool gsBlend = false;
         uint8_t blendA = 0, blendB = 1, blendC = 0, blendD = 1, blendFix = 0;
+        // With gsBlend: the blend computed in the shader against a copy of the target, (A - B) * C / 128 + D rounded on
+        // a threshold that moves a frame, floor(x + t), instead of to nearest (the 8-bit target) or down (the GS). t is
+        // the phase blendDither - 1 (1..16: a port's frame count, mod 16) in bit-reversed order, (k + 0.5) / 16: over 16
+        // frames the rounding averages the exact value, the same at every pixel (no pattern on the picture). A slow fade
+        // drawn a pass a frame (Cd x (1 - FIX / 128): A zero, B Cd, C FIX, D Cd) then keeps dimming as the exact product
+        // does: rounded to nearest it stops below 64 / FIX levels (a dark picture settles to an even grey), truncated it
+        // takes a whole level a frame. 0: off.
+        uint8_t blendDither = 0;
         // FRAME.FBMSK for the channels: R, G, B, A in bits 0..3.
         uint8_t colourMask = 0xFu;
         // TEST.ATST (with alphaTest): the texel passes when its alpha, 0x80 being 1.0, compares so with alphaRef.

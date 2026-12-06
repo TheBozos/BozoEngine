@@ -174,6 +174,8 @@ namespace bozo::render
                                     uint64_t(m.colourMask) << 16 | uint64_t(m.blendA) << 24 | uint64_t(m.blendB) << 32 | uint64_t(m.blendC) << 40 |
                                     uint64_t(m.blendD) << 48 | uint64_t(m.blendFix) << 56;
                 h = hash::xxh64(&gs, sizeof(gs), h);
+                if (m.blendDither)
+                    h = hash::xxh64(&m.blendDither, sizeof(m.blendDither), h);
             }
             if (m.textureFunction != Material::TextureFunction::Modulate || !m.textureAlpha)
             {
