@@ -161,17 +161,37 @@ namespace bozo::libs
             g.ret(1);
         }
 
-        // sceVibSetActParam(socket, profile size, profile, data size, data): the motors, packed as libvib packs them
-        // (data[0] bit 0 the small motor on or off, then eight bits of the large motor's level); 1.
+        // sceVibSetActParam(socket, profile size, profile, data size, data): the motors the profile's first byte names
+        // (bit 0 the small one, bit 1 the large one), their values packed in that order from data's bit 0 (the small
+        // one a bit, on or off, the large one eight bits of level); a motor the profile leaves out keeps its level. 1.
+        // Breath of Fire: Dragon Quarter sets the large motor alone (profile 0x02, one byte) and ends each pulse at 0:
+        // read only when both motors came (two bytes), its stops were lost and the controller rumbled on.
+        // The levels are kept in libpad's motor bytes for the socket's port and slot (direct[0] small, [1] large).
         void vibSetActParam(Libraries &l, Guest &g)
         {
             const auto *s = socket(l, g.arg(0));
             int player = -1;
-            if (s && controller(l, *s, player).connected && player >= 0 && l.pad.input && g.arg(3) >= 2)
+            if (s && controller(l, *s, player).connected && player >= 0 && g.arg(1) >= 1 && s->port >= 0 && s->port < 2 &&
+                s->slot >= 0 && s->slot < 4)
             {
-                const uint32_t data = g.arg(4);
-                const uint8_t b0 = g.read8(data), b1 = g.read8(data + 1);
-                l.pad.input->rumble(player, (b0 & 1u) != 0, static_cast<uint8_t>((b0 >> 1) | ((b1 & 1u) << 7)));
+                const uint8_t profile = g.read8(g.arg(2));
+                const uint32_t size = g.arg(3), data = g.arg(4);
+                uint32_t bit = 0;
+                const auto take = [&](uint32_t count)
+                {
+                    uint32_t value = 0;
+                    for (uint32_t i = 0; i < count; ++i, ++bit)
+                        if (bit / 8 < size && ((g.read8(data + bit / 8) >> (bit % 8)) & 1u) != 0)
+                            value |= 1u << i;
+                    return static_cast<uint8_t>(value);
+                };
+                PadState::Port &pt = l.pad.ports[static_cast<size_t>(s->port)][static_cast<size_t>(s->slot)];
+                if (profile & 1u)
+                    pt.direct[0] = take(1);
+                if (profile & 2u)
+                    pt.direct[1] = take(8);
+                if (l.pad.input)
+                    l.pad.input->rumble(player, pt.direct[0] != 0, pt.direct[1]);
             }
             g.ret(1);
         }

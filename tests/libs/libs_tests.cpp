@@ -671,6 +671,18 @@ static void pad2Calls()
     m.rt->memory.ram()[0x100701] = 0x01;                // large bit 7
     eq("motors set", m.call("sceVibSetActParam", {static_cast<uint32_t>(first), 1, 0x100600, 2, 0x100700}), 1);
     eq("rumble to player 1", input.last.player == 0 && input.last.small && input.last.large == 0xD5, 1);
+    // The large motor alone (profile 0x02, one byte: its level), as Breath of Fire: Dragon Quarter sets it; the small
+    // one keeps its state. Then the small one off with both, and a pulse's end: the large one at 0, the motors still.
+    m.rt->memory.ram()[0x100610] = 0x02;
+    m.rt->memory.ram()[0x100710] = 0xB6;
+    eq("large motor alone", m.call("sceVibSetActParam", {static_cast<uint32_t>(first), 1, 0x100610, 1, 0x100710}), 1);
+    eq("large level, small kept", input.last.small && input.last.large == 0xB6, 1);
+    m.rt->memory.ram()[0x100700] = 0x58; // small off, large 0xAC's low seven bits
+    eq("both again", m.call("sceVibSetActParam", {static_cast<uint32_t>(first), 1, 0x100600, 2, 0x100700}), 1);
+    eq("small off", !input.last.small && input.last.large == 0xAC, 1);
+    m.rt->memory.ram()[0x100710] = 0x00;
+    eq("large motor stopped", m.call("sceVibSetActParam", {static_cast<uint32_t>(first), 1, 0x100610, 1, 0x100710}), 1);
+    eq("motors still", !input.last.small && input.last.large == 0, 1);
     eq("delete", m.call("scePad2DeleteSocket", {static_cast<uint32_t>(first)}), 1);
     eq("deleted socket has no pad", m.call("scePad2Read", {static_cast<uint32_t>(first), 0x100500}), -1);
     eq("end", m.call("scePad2End", {}), 1);
