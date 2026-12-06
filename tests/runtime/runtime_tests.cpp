@@ -113,6 +113,16 @@ int main()
     eq("higher module over the lower's tail", rt->functions.generated(0x300140) == fnB, true);
     highResident[0] = 0;
     eq("the lower module again once the higher is gone", rt->functions.generated(0x300140) == fnA, true);
+    highResident[0] = 7;
+    eq("a cached lookup sees the higher module back", rt->functions.generated(0x300140) == fnB, true);
+    rt->functions.clearModules();
+    // The list cleared and refilled with as many modules (same storage, same size): no answer of the old list is kept.
+    const BozoFunctionEntry lowFns2[] = {{0x300000u, fnB}, {0x300140u, fnB}};
+    const BozoFunctionEntry highFns2[] = {{0x300140u, fnA}};
+    rt->functions.addModule(0x300000, 0x300200, lowResident, {5, 6}, lowFns2, 2, nullptr, 0);
+    rt->functions.addModule(0x300100, 0x300180, highResident, {7, 8}, highFns2, 1, nullptr, 0);
+    eq("the refilled list's lower module", rt->functions.generated(0x300000) == fnB, true);
+    eq("the refilled list's higher module", rt->functions.generated(0x300140) == fnA, true);
     rt->functions.clearModules();
 
     // ei / di toggle Status.EIE; mfc0 12 reads Status.

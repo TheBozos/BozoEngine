@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 bool bozo_native_instruction(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t pc)
 {
@@ -49,8 +50,84 @@ namespace bozo
         return pc < it->end ? it : nullptr;
     }
 
+    namespace
+    {
+        // Bumped by every addModule: the lookup caches below are rebuilt when it moves (clearModules and as many modules
+        // added again keep the list's storage and size).
+        std::atomic<uint64_t> g_moduleGeneration{0};
+
+        // The identity check of a module's fast path, without a library call for the common sizes.
+        bool residentMatches(const uint8_t *resident, const std::vector<uint8_t> &identity)
+        {
+            const size_t n = identity.size();
+            if (n % 8)
+                return std::memcmp(resident, identity.data(), n) == 0;
+            uint64_t differ = 0;
+            for (size_t at = 0; at < n; at += 8)
+            {
+                uint64_t a, b;
+                std::memcpy(&a, resident + at, 8);
+                std::memcpy(&b, identity.data() + at, 8);
+                differ |= a ^ b;
+            }
+            return differ == 0;
+        }
+    }
+
     RecompiledFunction FunctionTable::generated(uint32_t address) const
     {
+        // Every indirect call asks this. The answers found, by address (direct-mapped), each with the module it came from.
+        // A hit asks again which module is resident there: below the module's inner limit (no module loaded over it there)
+        // its identity alone says, elsewhere the module lookup; outside every module's span the main table answers. A
+        // module replaced in memory is never called from here; the cache is reset when the tables change.
+        struct Entry
+        {
+            uint32_t address = 0;
+            const Module *module = nullptr;
+            RecompiledFunction function = nullptr;
+            bool shared = false; // at or above the module's inner limit: another module may be resident over it
+        };
+        struct Cache
+        {
+            const FunctionTable *table = nullptr;
+            const Module *data = nullptr;
+            size_t size = 0;
+            const BozoFunctionEntry *main = nullptr;
+            size_t mainCount = 0;
+            uint64_t generation = 0;
+            std::array<Entry, 2048> entries{};
+        };
+        thread_local Cache cache;
+        const uint64_t generation = g_moduleGeneration.load(std::memory_order_relaxed);
+        if (cache.table != this || cache.data != modules_.data() || cache.size != modules_.size() || cache.main != table_ ||
+            cache.mainCount != count_ || cache.generation != generation)
+        {
+            cache.generation = generation;
+            cache.table = this;
+            cache.data = modules_.data();
+            cache.size = modules_.size();
+            cache.main = table_;
+            cache.mainCount = count_;
+            cache.entries.fill({});
+        }
+        Entry &slot = cache.entries[(address >> 2) & (cache.entries.size() - 1)];
+        if (slot.function && slot.address == address)
+        {
+            if (!slot.module)
+                return slot.function;
+            if (!slot.shared)
+            {
+                if (residentMatches(slot.module->resident, slot.module->identity))
+                    return slot.function;
+            }
+            else
+            {
+                bool reserved = false;
+                if (moduleAt(address, reserved) == slot.module)
+                    return slot.function;
+            }
+        }
+
         bool reserved = false;
         const Module *module = moduleAt(address, reserved);
         const BozoFunctionEntry *table = module ? module->functions : table_;
@@ -60,7 +137,10 @@ namespace bozo
         const BozoFunctionEntry *end = table + count;
         const BozoFunctionEntry *it =
             std::lower_bound(table, end, address, [](const BozoFunctionEntry &e, uint32_t a) { return e.address < a; });
-        return it != end && it->address == address ? it->function : nullptr;
+        RecompiledFunction function = it != end && it->address == address ? it->function : nullptr;
+        if (function && (module || !reserved))
+            slot = {address, module, function, module && address >= module->inner};
+        return function;
     }
 
     void FunctionTable::addModule(uint32_t start, uint32_t end, const uint8_t *resident,
@@ -79,6 +159,7 @@ namespace bozo
                 other.inner = std::min(other.inner, start);
         }
         modules_.push_back({start, end, inner, resident, std::move(identity), functions, count, resume, resumeCount});
+        g_moduleGeneration.fetch_add(1, std::memory_order_relaxed);
         modulesLow_ = std::min(modulesLow_, start);
         modulesHigh_ = std::max(modulesHigh_, end);
         lastModule_ = nullptr; // the vector may have moved
@@ -88,66 +169,64 @@ namespace bozo
     {
         if (address < modulesLow_ || address >= modulesHigh_)
             return nullptr;
-        // The modules found last, most recent first, asked before the whole list (the module found last alone, kept in the
-        // header, missed at each switch: a game's frame goes back and forth between a few modules, and each miss scanned
-        // every module, comparing the identity of each one loaded over the same addresses). Kept here, so the header's
-        // layout stays; reset when the module list changes (its storage or its size).
-        struct Recent
+        // The modules' spans cut into segments at every start and end: each segment has the same modules over it, kept
+        // highest start first (the module loaded over another's tail wins where both are resident). A lookup finds its
+        // segment and asks only those modules (a game's overlays loaded over a resident module's tail are few at any
+        // address; asking every module, each time the last ones found did not hold the address, cost ~7% of a frame).
+        // Kept here, so the header's layout stays; rebuilt when the module list changes.
+        struct Index
         {
             const FunctionTable *table = nullptr;
             const Module *data = nullptr;
             size_t size = 0;
-            std::array<const Module *, 4> modules{};
+            uint64_t generation = 0;
+            std::vector<uint32_t> bounds;          // segment i is [bounds[i], bounds[i + 1])
+            std::vector<uint32_t> first;           // its modules are order[first[i]] .. order[first[i + 1] - 1]
+            std::vector<const Module *> order;
         };
-        thread_local Recent recent;
-        if (recent.table != this || recent.data != modules_.data() || recent.size != modules_.size())
-            recent = Recent{this, modules_.data(), modules_.size(), {}};
-        if (const Module *last = lastModule_; last && recent.modules[0] != last)
-            recent.modules[0] = last; // the header's slot (set by the full scan below, cleared on change) stays the first
-        for (size_t i = 0; i < recent.modules.size(); ++i)
+        thread_local Index index;
+        const uint64_t generation = g_moduleGeneration.load(std::memory_order_relaxed);
+        if (index.table != this || index.data != modules_.data() || index.size != modules_.size() ||
+            index.generation != generation)
         {
-            const Module *candidate = recent.modules[i];
-            if (!candidate)
-                break;
-            if (address >= candidate->start && address < candidate->inner &&
-                std::memcmp(candidate->resident, candidate->identity.data(), candidate->identity.size()) == 0)
+            index = Index{this, modules_.data(), modules_.size(), generation, {}, {}, {}};
+            for (const Module &module : modules_)
             {
-                for (size_t j = i; j > 0; --j)
-                    recent.modules[j] = recent.modules[j - 1];
-                recent.modules[0] = candidate;
-                lastModule_ = candidate;
-                reserved = true;
-                return candidate;
+                index.bounds.push_back(module.start);
+                index.bounds.push_back(module.end);
             }
+            std::sort(index.bounds.begin(), index.bounds.end());
+            index.bounds.erase(std::unique(index.bounds.begin(), index.bounds.end()), index.bounds.end());
+            for (size_t i = 0; i + 1 < index.bounds.size(); ++i)
+            {
+                index.first.push_back(uint32_t(index.order.size()));
+                const size_t from = index.order.size();
+                for (const Module &module : modules_)
+                    if (module.start <= index.bounds[i] && module.end > index.bounds[i])
+                        index.order.push_back(&module);
+                std::stable_sort(index.order.begin() + from, index.order.end(),
+                                 [](const Module *a, const Module *b) { return a->start > b->start; });
+            }
+            index.first.push_back(uint32_t(index.order.size()));
         }
+        const size_t segment =
+            size_t(std::upper_bound(index.bounds.begin(), index.bounds.end(), address) - index.bounds.begin()) - 1;
         const Module *active = nullptr;
-        for (const Module &module : modules_)
+        for (uint32_t k = index.first[segment]; k < index.first[segment + 1]; ++k)
         {
-            if (address < module.start || address >= module.end)
-                continue;
+            const Module *module = index.order[k];
             reserved = true;
-            if (std::memcmp(module.resident, module.identity.data(), module.identity.size()) != 0)
+            if (active && module->start != active->start)
+                break;
+            if (!residentMatches(module->resident, module->identity))
                 continue;
-            // Two resident modules over the address: the higher one was loaded over the other's tail.
-            if (active && active->start == module.start)
+            // Two resident modules loaded at one address: their identities cannot both hold.
+            if (active)
                 throw std::runtime_error("ambiguous native module identity");
-            if (!active || module.start > active->start)
-                active = &module;
+            active = module;
         }
         if (active)
-        {
-            size_t at = recent.modules.size() - 1;
-            for (size_t i = 0; i < recent.modules.size(); ++i)
-                if (recent.modules[i] == active)
-                {
-                    at = i;
-                    break;
-                }
-            for (size_t j = at; j > 0; --j)
-                recent.modules[j] = recent.modules[j - 1];
-            recent.modules[0] = active;
             lastModule_ = active;
-        }
         return active;
     }
 
