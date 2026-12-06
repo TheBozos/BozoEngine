@@ -125,6 +125,11 @@ namespace bozo::render
         // fromFrame != 0 samples source; its value is the main-frame mipmap LOD bias.
         // Aux/previous sources have no LOD bias. A same-target source is snapshotted before drawing.
         uint8_t fromFrame = 0, target = 0, source = 0;
+        // With fromFrame, source 0 and not nearest: no LOD bias (fromFrame's value unused). A copy as large as the
+        // frame's drawn size is then exact (bilinear on texel centres) and a smaller one averages the frame's pixels
+        // under each of its own (trilinear): a GS-size image from a frame drawn at a render scale, which point
+        // samples would leave sparkling as the camera moves.
+        bool frameAverage = false;
         // This draw's auxiliary target (target != 0) tests and writes the main frame's depth buffer instead of its
         // own, as a GS draw into another frame address with the same ZBUF would: a game's depth planes compared
         // with the scene into an image. The target takes the main frame's dimensions; its colour is its own.

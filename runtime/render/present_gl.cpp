@@ -2732,7 +2732,7 @@ void main()
                 if(m.source==0 && !m.nearest) {
                     g.GenerateMipmap(gl::kTexture2D);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kLinearMipmapLinear);
-                    g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,float(m.fromFrame));
+                    g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,m.frameAverage ? 0.0f : float(m.fromFrame));
                 } else g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,0);
                 const float uv[4]={1,0,-1,1};
                 g.Uniform4fv(gpu.locUvMap,1,uv);
