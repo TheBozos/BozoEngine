@@ -297,6 +297,13 @@ if(BOZO_APP)
   endif()
   add_test(NAME native_alpha_arithmetic_gpu COMMAND bozo-alpha-arithmetic-gpu-tests)
   set_tests_properties(native_alpha_arithmetic_gpu PROPERTIES LABELS "gpu")
+  add_executable(bozo-alpha-over-one-gpu-tests render/alpha_over_one_gpu_tests.cpp)
+  target_link_libraries(bozo-alpha-over-one-gpu-tests PRIVATE bozo_render SDL3::SDL3-static)
+  if(MINGW)
+    target_link_options(bozo-alpha-over-one-gpu-tests PRIVATE -static)
+  endif()
+  add_test(NAME native_alpha_over_one_gpu COMMAND bozo-alpha-over-one-gpu-tests)
+  set_tests_properties(native_alpha_over_one_gpu PROPERTIES LABELS "gpu")
 endif()
 
 # Unused native image definitions must not write packets; generic SDK output is retained.

@@ -145,6 +145,14 @@ namespace bozo::render
         static constexpr uint8_t kAuxiliaryImages = 16;
         // Point sampling (the GS's TEX1 MMAG / MMIN 0), for frame draws and overlay quads alike; bilinear otherwise.
         bool nearest = false;
+        // Alpha-weighted filtering (a port's choice, for a 2D picture the GS draws texel for pixel): a bilinear, unmipped
+        // texture blended by its own alpha (Cs x As: an alpha or additive blend) is filtered as colour x alpha, then
+        // divided by the filtered alpha. Drawn larger than the GS draws it, the texture is sampled between the texels the
+        // GS reads: filtered as they are, a fading edge (colour and alpha falling together, as in an anti-aliased font's
+        // palette) multiplies two filtered values and loses light; weighted, the blend gives the texels' own colour x
+        // alpha, interpolated. Not for a texture the GS itself filters between texels (a 3D draw's): there the GS's own
+        // product is the darker one.
+        bool alphaWeightedFilter = false;
         // The vertices are line segments (pairs, one pixel wide: the GS's LINE / LINE STRIP) instead of triangles.
         bool lines = false;
         // Native colour correction after texturing/fog, before blending:
@@ -488,8 +496,12 @@ namespace bozo::render
         // ((F x C + (255 - F) x FOG) / 256). Image passes (frame copies, filters, levels, chains) store their result
         // truncated to bytes, where the target would round. Off, all compute exactly (rounded once, on store), a little
         // brighter. Live.
+        // On, a GS blend whose C is the source alpha also blends in the shader (against a copy of the target) when its As
+        // can pass 0x80 (a texel's or a vertex's alpha above it): the GS reads As up to 0xFF, (Cs - Cd) x 1.56 + Cd for 0xC8,
+        // where the GPU's blender holds alpha to 1.0.
         void setGsArithmetic(bool on) { m_gsArithmetic.store(on, std::memory_order_relaxed); }
         bool gsArithmetic() const { return m_gsArithmetic.load(std::memory_order_relaxed); }
+
         // The GS's additive blend in bytes (a port's choice, off by default): a Material::Blend::Additive draw adds
         // floor(Cs x As / 128), as the GS adds each layer (ALPHA 0x48), where the blender would add Cs x As exactly and
         // round once. A faint layer the GS truncates to nothing then adds nothing: a stack of them (Steambot

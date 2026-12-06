@@ -193,6 +193,7 @@ uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
 uniform int uGsArithmetic;
 uniform int uShaderBlend;
+uniform int uAlphaWeighted; // Material::alphaWeightedFilter: bilinear on colour x alpha (uLodMode 0)
 uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
 uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
@@ -248,6 +249,19 @@ vec4 sampled()
             sum+=(textureLod(uTex,atlasUv(uv+offset),0.0)+textureLod(uTex,atlasUv(uv-offset),0.0))*uImageKernel[i/4][i%4];
         }
         return sum;
+    }
+    if (uLodMode == 0 && uAlphaWeighted != 0) {
+        // The four texels at their centres (the sampler's wrap or clamp, the atlas bounds), weighted by their alpha.
+        vec2 size = vec2(textureSize(uTex, 0));
+        vec2 p = uv * size - 0.5, i = floor(p), f = p - i;
+        vec4 t00 = textureLod(uTex, atlasUv((i + vec2(0.5, 0.5)) / size), 0.0);
+        vec4 t10 = textureLod(uTex, atlasUv((i + vec2(1.5, 0.5)) / size), 0.0);
+        vec4 t01 = textureLod(uTex, atlasUv((i + vec2(0.5, 1.5)) / size), 0.0);
+        vec4 t11 = textureLod(uTex, atlasUv((i + vec2(1.5, 1.5)) / size), 0.0);
+        vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+        float a = dot(w, vec4(t00.a, t10.a, t01.a, t11.a));
+        vec3 weighted = w.x * t00.a * t00.rgb + w.y * t10.a * t10.rgb + w.z * t01.a * t01.rgb + w.w * t11.a * t11.rgb;
+        return vec4(a > 0.0 ? weighted / a : vec3(0.0), a);
     }
     if (uLodMode == 0)
         return texture(uTex, uv);
@@ -514,7 +528,7 @@ void main()
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
+                  locShaderBlend=-1,locAlphaWeighted=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -909,6 +923,32 @@ void main()
         // every replacement ever drawn stayed in RAM (1876 of them, 3.1 GB, after 13 minutes of Soulcalibur III, the
         // replacements' own budget 2 GB), growing to the end. Let go, a shared copy goes idle (dropped past kIdleCopyBytes)
         // and the replacements' cache alone decides what stays; a texture drawn again is sent again.
+        // A texture's highest alpha (the GS's, 0x80 = 1.0), by the texture, kept while it lives.
+        struct AlphaEntry
+        {
+            std::weak_ptr<const Texture> texture;
+            uint32_t most = 0;
+        };
+        std::unordered_map<const Texture *, AlphaEntry> alphaMost;
+        uint32_t mostAlpha(const std::shared_ptr<const Texture> &texture)
+        {
+            AlphaEntry &entry = alphaMost[texture.get()];
+            if (entry.texture.lock() != texture)
+            {
+                if (alphaMost.size() > 4096u) // the entries of textures let go
+                {
+                    for (auto it = alphaMost.begin(); it != alphaMost.end();)
+                        it = it->second.texture.expired() && it->first != texture.get() ? alphaMost.erase(it) : std::next(it);
+                }
+                AlphaEntry &fresh = alphaMost[texture.get()];
+                fresh.texture = texture;
+                fresh.most = texture->compressedFormat != 0u ? 0x80u : 0u; // a replacement's: as drawn (texAlpha), to 1.0
+                for (uint32_t c : texture->rgba)
+                    fresh.most = std::max(fresh.most, c >> 24);
+                return fresh.most;
+            }
+            return entry.most;
+        }
         void sweepTextures()
         {
             if (now - sweptAt < 5.0)
@@ -1179,7 +1219,7 @@ void main()
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
             locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
-            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locAlphaWeighted=g.GetUniformLocation(shader,"uAlphaWeighted");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
             locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
@@ -2477,8 +2517,30 @@ void main()
             const bool timesOnePlus = m.blendA == m.blendD && m.blendB == 2u && m.blendA != 2u;
             // A palette pass (ImageProcessing::paletteSource) is one of a game's GS image passes: its blend in bytes too.
             const bool palettePass = m.imageProcessing && m.imageProcessing->paletteSource;
+            // A GS blend by the source alpha whose As can pass 0x80 (GS arithmetic): the GPU's blender would hold it to 1.0.
+            bool alphaOverOne = false;
+            if (m.gsBlend && m.blendC == 0u && Renderer::instance().gsArithmetic())
+            {
+                uint32_t vertexAlpha = 0;
+                for (uint32_t v = batch.first; v < batch.first + batch.count && v < frame->vertices.size(); ++v)
+                    vertexAlpha = std::max(vertexAlpha, frame->vertices[v].rgba >> 24);
+                uint32_t as = vertexAlpha;
+                if (m.textured && batch.texture && m.textureAlpha)
+                {
+                    const uint32_t texel = gpu.mostAlpha(batch.texture);
+                    using Function = Material::TextureFunction;
+                    as = m.textureFunction == Function::Modulate ? texel * vertexAlpha / 128u
+                         : m.textureFunction == Function::Highlight ? texel + vertexAlpha : texel;
+                }
+                alphaOverOne = as > 0x80u;
+            }
             const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
-                                                   palettePass);
+                                                   palettePass || alphaOverOne);
+            // Material::alphaWeightedFilter: a texture blended by its own alpha times its colour.
+            const bool blendsByAlpha = m.gsBlend ? m.blendC == 0u && (m.blendA == 0u || m.blendB == 0u)
+                                                 : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
+            g.Uniform1i(gpu.locAlphaWeighted, m.alphaWeightedFilter && m.textured && batch.texture &&
+                                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing ? 1 : 0);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
