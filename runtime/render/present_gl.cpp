@@ -54,6 +54,11 @@ namespace bozo::render
         // PS2 divides by w. Here the same point goes to the window: NDC from the screen rectangle, depth from the Z
         // range (larger is nearer on the GS), and w kept so texture coordinates interpolate in perspective and the
         // GPU clips what lies behind the camera (w <= 0: where the PS2 relies on the microprogram's clipping).
+        // uUseQ: the GS's Q (STQ) divides the texture coordinates per pixel as the GS does it, (S, T, Q) interpolated
+        // and S / Q, T / Q taken in the fragment shader, not by a clip w of w / Q. A clip w of w / Q took the depth
+        // through (z x w / Q) / (w / Q), rounded by the GPU, so two passes over the same triangles, one textured with
+        // Q and one flat (Q 1), wrote and tested depths a step apart: the second pass's GEQUAL failed in a dotted
+        // pattern (Breath of Fire: Dragon Quarter's barcode tattoos, an alpha-only pass then the texture, flickered).
         // uUvMap: texture coordinates as given (1, 0, 1, 0), or a sampleTarget batch's GS pixels to the target copy.
         const char *kVertexShader = R"(#version 330
 layout(location = 0) in vec3 aPos;
@@ -66,7 +71,7 @@ uniform vec4 uM[4];
 uniform vec4 uScreen;
 uniform float uDepthMax;
 uniform vec4 uUvMap;
-out vec2 vUv;
+out vec3 vUvQ; // (u, v, 1) x Q: the fragment shader's vUv is xy / z (uUseQ)
 // Vertex colours are screen-space Gouraud values; only ST needs perspective.
 noperspective out vec4 vCol;
 out float vFog;
@@ -76,7 +81,7 @@ noperspective out float vQ;
 void main()
 {
     vec4 c = uM[0] * aPos.x + uM[1] * aPos.y + uM[2] * aPos.z + uM[3];
-    float w = uUseQ != 0 && aQ > 0.0 ? c.w / aQ : c.w;
+    float w = c.w;
     vec2 s = c.xy / c.w;
     vec2 ndc = vec2((s.x - uScreen.x) / uScreen.z * 2.0 - 1.0, 1.0 - (s.y - uScreen.y) / uScreen.w * 2.0);
     // GS Z as XYZF2 holds it: past the Z buffer's range it wraps (24 bits kept), as on the GS, rather than clamps.
@@ -84,7 +89,8 @@ void main()
     gz -= (uDepthMax + 1.0) * floor(gz / (uDepthMax + 1.0));
     float z = clamp(gz / uDepthMax, 0.0, 1.0);
     gl_Position = vec4(ndc * w, (1.0 - 2.0 * z) * w, w);
-    vUv = vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w);
+    float q = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0;
+    vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
     vCol = aCol;
     vFog = aFog;
     vColScreen = aCol;
@@ -148,7 +154,8 @@ void main()
         // fully), so present() composites it over the window. uTarget: the texture is the target's copy, its alpha
         // taken as the GS's 0x80 (1.0).
         const char *kFragmentShader = R"(#version 330
-in vec2 vUv;
+in vec3 vUvQ;
+vec2 vUv; // the texture coordinates at this pixel (main: vUvQ divided by its Q)
 noperspective in vec4 vCol;
 in float vFog;
 noperspective in vec4 vColScreen;
@@ -256,6 +263,7 @@ vec4 sampled()
 }
 void main()
 {
+    vUv = uUseQ != 0 ? vUvQ.xy / vUvQ.z : vUvQ.xy;
     if (uDate != 0)
     {
         // The target keeps GS alpha 0x80 as 1.0 (255): bit 7 set is 255 in its 8 bits, 0x7F and below 254 or less.
@@ -364,13 +372,13 @@ void main()
         // Material::depthFromTexture: the texel's R, G, B as a 24-bit GS Z (low byte first), written as the fragment's
         // depth on the vertex shader's mapping (window depth 1 - Z / uDepthMax); the colour is masked by the draw.
         const char *kDepthImageFragmentShader = R"(#version 330
-in vec2 vUv;
+in vec3 vUvQ; // (uUseQ 0: Q 1)
 uniform sampler2D uTex;
 uniform float uDepthMax;
 out vec4 fragColor;
 void main()
 {
-    vec3 b = floor(texture(uTex, vUv).rgb * 255.0 + 0.5);
+    vec3 b = floor(texture(uTex, vUvQ.xy).rgb * 255.0 + 0.5);
     float z = b.r + b.g * 256.0 + b.b * 65536.0;
     gl_FragDepth = 1.0 - clamp(z / uDepthMax, 0.0, 1.0);
     fragColor = vec4(0.0);
