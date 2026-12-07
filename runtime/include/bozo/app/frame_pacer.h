@@ -11,8 +11,20 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <thread>
+#if defined(_WIN32)
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
+extern "C" __declspec(dllimport) void *__stdcall GetCurrentThread();
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+#else
+#include <time.h>
+#endif
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/precise_sleep.h"
@@ -22,7 +34,10 @@
 // limits it) and returns the real time the frame took, which the game feeds to its engine as its step. The cap
 // starts from PS2X_FRAME_CAP (default 60) and can change while the game runs. PS2X_FRAME_STATS=1: every 2 s, the
 // time the game's frames took to make (from one frame end to the next, the wait for the cap left out): average,
-// 95th percentile, worst, and how many went over the cap's period (frames a slower PC drops first).
+// 95th percentile, worst, and how many went over the cap's period (frames a slower PC drops first); then the share of
+// that time the game's thread ran on a processor ("on CPU", all frames, then the frames over the period): a slow frame
+// mostly off the processor waited (for another thread, a lock, the system giving its core to another program), one on
+// it was the game's own work (spin-waits count as on it).
 // PS2X_DETERMINISTIC=1: the step returned is exactly one period of the cap (1/60 s with no cap), whatever the frame
 // took; the frame is still held to the cap, which changes nothing the game computes.
 namespace bozo::app
@@ -130,7 +145,7 @@ public:
         Clock::time_point now = Clock::now();
         Clock::time_point due{};
         if (statsWanted() && m_frames.load(std::memory_order_relaxed) != 0u)
-            recordWork(std::chrono::duration<double>(now - m_lastReturn).count(), cap, now);
+            recordWork(std::chrono::duration<double>(now - m_lastReturn).count(), cap, now, cpuShare(m_returnMark, cpuMark()));
         if (m_frames.load(std::memory_order_relaxed) == 0u)
             m_previous = now - std::chrono::microseconds(1000000 / std::max<uint32_t>(cap, 60u));
         const uint32_t displayUs = displayPeriodUs().load(std::memory_order_relaxed);
@@ -200,6 +215,8 @@ public:
                                                    : std::min(std::chrono::duration<double>(next - m_previous).count(), kMaxStepSeconds);
         m_previous = next;
         m_lastReturn = Clock::now();
+        if (statsWanted())
+            m_returnMark = cpuMark();
         m_lastStep.store(step, std::memory_order_relaxed);
         m_frames.fetch_add(1u, std::memory_order_relaxed);
         return step;
@@ -226,7 +243,39 @@ private:
         return wanted;
     }
 
-    void recordWork(double seconds, uint32_t cap, std::chrono::steady_clock::time_point now)
+    // The calling thread's processor time and the wall clock, in one unit each: on Windows its cycles
+    // (QueryThreadCycleTime) and the time-stamp counter's; elsewhere nanoseconds of both. Their ratio over a frame is
+    // the share of it the thread ran.
+    struct CpuMark
+    {
+        uint64_t thread = 0, wall = 0;
+    };
+    static CpuMark cpuMark() noexcept
+    {
+        CpuMark mark;
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+        unsigned long long cycles = 0;
+        QueryThreadCycleTime(GetCurrentThread(), &cycles);
+        mark.thread = cycles;
+        mark.wall = __rdtsc();
+#elif !defined(_WIN32)
+        timespec t{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        mark.thread = static_cast<uint64_t>(t.tv_sec) * 1000000000ull + static_cast<uint64_t>(t.tv_nsec);
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        mark.wall = static_cast<uint64_t>(t.tv_sec) * 1000000000ull + static_cast<uint64_t>(t.tv_nsec);
+#endif
+        return mark;
+    }
+    // The share of the time between two marks the thread ran (-1: unknown).
+    static double cpuShare(const CpuMark &from, const CpuMark &to) noexcept
+    {
+        if (from.wall == 0u || to.wall <= from.wall || to.thread < from.thread)
+            return -1.0;
+        return std::min(1.0, static_cast<double>(to.thread - from.thread) / static_cast<double>(to.wall - from.wall));
+    }
+
+    void recordWork(double seconds, uint32_t cap, std::chrono::steady_clock::time_point now, double onCpu)
     {
         if (seconds > kMaxStepSeconds) // a load or a pause: not a frame's work
             return;
@@ -235,8 +284,19 @@ private:
         m_workMax = std::max(m_workMax, ms);
         ++m_workHistogram[std::min<size_t>(static_cast<size_t>(ms * 4.0), kHistogramBins - 1u)];
         ++m_workFrames;
-        if (cap != 0u && seconds > 1.0 / cap)
+        const bool over = cap != 0u && seconds > 1.0 / cap;
+        if (over)
             ++m_workOver;
+        if (onCpu >= 0.0)
+        {
+            m_cpuSum += ms * onCpu;
+            m_cpuWall += ms;
+            if (over)
+            {
+                m_overCpuSum += ms * onCpu;
+                m_overWall += ms;
+            }
+        }
         if (m_statsSince == std::chrono::steady_clock::time_point{})
             m_statsSince = now;
         if (now - m_statsSince < std::chrono::seconds(2))
@@ -245,9 +305,16 @@ private:
         size_t bin = 0u;
         while (bin + 1u < kHistogramBins && (seen += m_workHistogram[bin]) * 100u < m_workFrames * 95u)
             ++bin;
-        std::fprintf(stderr, "[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms\n",
+        char share[96] = "";
+        if (m_cpuWall > 0.0)
+            std::snprintf(share, sizeof share, "; on CPU %.0f%%", 100.0 * m_cpuSum / m_cpuWall);
+        if (m_overWall > 0.0)
+            std::snprintf(share + std::strlen(share), sizeof share - std::strlen(share), ", %.0f%% in the frames over",
+                          100.0 * m_overCpuSum / m_overWall);
+        std::fprintf(stderr, "[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms%s\n",
                      static_cast<unsigned long long>(m_workFrames), m_workSum / m_workFrames, (bin + 1u) / 4.0, m_workMax,
-                     static_cast<unsigned long long>(m_workOver), cap ? 1000.0 / cap : 0.0);
+                     static_cast<unsigned long long>(m_workOver), cap ? 1000.0 / cap : 0.0, share);
+        m_cpuSum = m_cpuWall = m_overCpuSum = m_overWall = 0.0;
         m_workSum = m_workMax = 0.0;
         m_workFrames = m_workOver = 0u;
         std::fill(std::begin(m_workHistogram), std::end(m_workHistogram), 0u);
@@ -267,6 +334,8 @@ private:
     double m_workSum = 0.0, m_workMax = 0.0;
     uint64_t m_workFrames = 0u, m_workOver = 0u;
     uint32_t m_workHistogram[kHistogramBins] = {};
+    CpuMark m_returnMark{};
+    double m_cpuSum = 0.0, m_cpuWall = 0.0, m_overCpuSum = 0.0, m_overWall = 0.0; // ms on the processor, ms of wall time
 };
 }
 
