@@ -321,7 +321,11 @@ void main()
     }
     if (uTextured != 0 && uTextureAlpha == 0)
         fragColor.a = colour.a;
-    float sourceAlpha = fragColor.a;   // the GS's As may exceed 0x80 (1.0): the shader blend reads it unclamped
+    // An image's alpha (Material::ImageProcessing::alphaSource) scales the source's: the blends below that weigh the
+    // source in the shader (the GS blend, the truncated alpha and additive terms) take it in their As, or the source
+    // went in at full weight (a depth of field pass at a mask of 0.27 added the shifted frame to 0.73 of the target).
+    float imageAlpha = uImageAlpha != 0 ? clamp(texture(uImageAlphaTex,gl_FragCoord.xy/uImageSize.xy).g*uImageSize.w,0.0,1.0) : 1.0;
+    float sourceAlpha = fragColor.a * imageAlpha; // the GS's As may exceed 0x80 (1.0): the shader blend reads it unclamped
     fragColor = clamp(fragColor, 0.0, 1.0);
     if (uAlphaTest != 0)
     {
@@ -373,8 +377,8 @@ void main()
     }
     if (uOpaque != 0)
         fragColor.a = 1.0;
-    if(uImageAlpha != 0)
-        fragColor.a*=clamp(texture(uImageAlphaTex,gl_FragCoord.xy/uImageSize.xy).g*uImageSize.w,0.0,1.0);
+    if(uImageAlpha != 0 && uTruncatedAlpha == 0) // the truncated alpha's As above has it already
+        fragColor.a*=imageAlpha;
 }
 )";
 
