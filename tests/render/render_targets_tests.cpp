@@ -371,6 +371,22 @@ int main()
     pixel("stencil emptied: not drawn", 24, {0, 0, 0});
     pixel("stencil kept: drawn", 8, {0, 255, 0});
 
+    // FirstOnly: two half-dark (Cs - Cd) * As + Cd draws over each other darken the overlap once, as a GS draw under
+    // TEST.DATE whose written alpha fails its own test.
+    renderer.beginFrame(screen);
+    quad(flat, 0x80808080);
+    {
+        Material shadow = gsBlend(0, 1, 0, 1, 0);
+        shadow.stencilClear = true;
+        shadow.stencilOp = Material::StencilOp::FirstOnly;
+        quad(shadow, 0x40000000);
+        shadow.stencilClear = false;
+        quad(shadow, 0x40000000, 0, 8);
+    }
+    present();
+    pixel("stencil first only: overlap darkened once", 8, {128, 128, 128});
+    pixel("stencil first only: single draw", 24, {128, 128, 128});
+
     // Q: a screen-space triangle's texture coordinates in perspective, its colour across the screen.
     {
         auto checker = std::make_shared<Texture>();

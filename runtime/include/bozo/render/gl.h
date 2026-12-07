@@ -45,7 +45,7 @@ namespace bozo::render::gl
     constexpr GLenum kTextureMaxAnisotropy = 0x84FE, kMaxTextureMaxAnisotropy = 0x84FF;
     constexpr GLenum kFuncAdd = 0x8006, kFuncSubtract = 0x800A, kFuncReverseSubtract = 0x800B;
     constexpr GLenum kConstantAlpha = 0x8003, kOneMinusConstantAlpha = 0x8004, kOneMinusDstAlpha = 0x0305;
-    constexpr GLenum kLess = 0x0201, kNotEqual = 0x0205, kAlways = 0x0207;
+    constexpr GLenum kLess = 0x0201, kEqual = 0x0202, kNotEqual = 0x0205, kAlways = 0x0207;
     constexpr GLenum kStencilTest = 0x0B90, kKeep = 0x1E00, kIncrWrap = 0x8507, kDecrWrap = 0x8508, kReplace = 0x1E01;
     constexpr GLbitfield kStencilBufferBit = 0x00000400;
     constexpr GLenum kCullFace = 0x0B44, kDepthTest = 0x0B71, kBlend = 0x0BE2, kScissorTest = 0x0C11;

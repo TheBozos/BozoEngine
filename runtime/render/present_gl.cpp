@@ -2763,6 +2763,13 @@ void main()
             if (m.stencilOp != Material::StencilOp::None)
             {
                 g.Enable(gl::kStencilTest);
+                if (m.stencilOp == Material::StencilOp::FirstOnly)
+                {
+                    g.StencilFunc(gl::kEqual, kStencilEmpty, 0xFFu);
+                    g.StencilOp(gl::kKeep, gl::kKeep, gl::kIncrWrap);
+                }
+                else
+                {
                 g.StencilFunc(gl::kAlways, kStencilEmpty, 0xFFu);
                 const gl::GLenum count = m.stencilOp == Material::StencilOp::IncrementWrap   ? gl::kIncrWrap
                                          : m.stencilOp == Material::StencilOp::DecrementWrap ? gl::kDecrWrap
@@ -2771,6 +2778,7 @@ void main()
                     g.StencilOp(gl::kKeep, count, gl::kKeep);
                 else
                     g.StencilOp(gl::kKeep, gl::kKeep, count);
+                }
             }
             else if (m.stencilNotZero || m.stencilPositive)
             {

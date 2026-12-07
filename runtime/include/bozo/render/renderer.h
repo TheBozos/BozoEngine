@@ -234,6 +234,11 @@ namespace bozo::render
             IncrementWrap,
             DecrementWrap,
             Zero,
+            // FirstOnly: the fragment lands only where the stencil is still empty and marks it, so each pixel takes the first
+            // fragment that passes the depth, alpha and destination alpha tests (stencilClear empties it first). A GS draw
+            // under TEST.DATE that writes an alpha failing its own test (DATM 1, As below 0x80) does the same: its first
+            // fragment on a pixel shuts every later one out, also within one primitive list.
+            FirstOnly,
         } stencilOp = StencilOp::None;
         bool stencilNotZero = false;
         bool stencilPositive = false;
