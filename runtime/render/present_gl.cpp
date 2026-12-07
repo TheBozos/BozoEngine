@@ -21,6 +21,7 @@
 #include "bozo/render/texture_replace.h"
 
 #include <algorithm>
+#include <array>
 #include <list>
 #include <cstdlib>
 #include <chrono>
@@ -365,8 +366,10 @@ void main()
     }
     if (uTruncatedAdd != 0) {
         // The GS's additive term in bytes, floor(Cs x As / 128) (As 0x80 = 1.0); the blender adds it as it is (ONE, ONE).
+        // 2: a subtracted term (D - Cs x As, the blender's reverse subtract), floor((0 - Cs) x As / 128) on the GS: rounded up.
         float as = min(floor(sourceAlpha * 128.0 + 0.01), 255.0);
-        fragColor.rgb = floor(gsBytes(fragColor).rgb * as / 128.0) / 255.0;
+        vec3 term = gsBytes(fragColor).rgb * as / 128.0;
+        fragColor.rgb = (uTruncatedAdd == 2 ? ceil(term) : floor(term)) / 255.0;
     }
     if (uOpaque != 0)
         fragColor.a = 1.0;
@@ -675,6 +678,29 @@ void main()
         // The multisampled frame resolved into fbo (colour, depth and stencil), which is left bound; without
         // anti-aliasing fbo is only bound. The blit takes the scissor and, on some drivers, the write masks: both opened
         // for it and given back.
+        // Only the colour in one rectangle (bottom-up pixels): what a shader blend reads again between overlapping parts.
+        void resolveColour(int x, int y, int width, int height)
+        {
+            const gl::Api &g = gl::api();
+            if (msSamples == 0)
+            {
+                g.BindFramebuffer(gl::kFramebuffer, fbo);
+                return;
+            }
+            gl::GLint scissor = 0, colourMask[4] = {1, 1, 1, 1};
+            g.GetIntegerv(gl::kScissorTest, &scissor);
+            g.GetIntegerv(gl::kColorWritemask, colourMask);
+            g.Disable(gl::kScissorTest);
+            g.ColorMask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+            g.BindFramebuffer(gl::kReadFramebuffer, msFbo);
+            g.BindFramebuffer(gl::kDrawFramebuffer, fbo);
+            g.BlitFramebuffer(x, y, x + width, y + height, x, y, x + width, y + height, gl::kColorBufferBit, gl::kNearest);
+            g.BindFramebuffer(gl::kFramebuffer, fbo);
+            if (scissor)
+                g.Enable(gl::kScissorTest);
+            g.ColorMask(colourMask[0] ? gl::kTrue : gl::kFalse, colourMask[1] ? gl::kTrue : gl::kFalse,
+                        colourMask[2] ? gl::kTrue : gl::kFalse, colourMask[3] ? gl::kTrue : gl::kFalse);
+        }
         void resolve()
         {
             const gl::Api &g = gl::api();
@@ -2465,6 +2491,99 @@ void main()
         bool touched[Material::kAuxiliaryImages] = {};
         uint8_t drawingTarget = 0;
         bool drawingFrameDepth = false;
+        // A shader-blend batch (its draw state set, the target's copy taken) drawn in parts: each part's triangles
+        // overlap none before them in it (their insides: neighbours sharing an edge do not), and the copy is taken
+        // again over the next part's rectangle, so each triangle blends over the ones drawn before it, as on the GS.
+        std::vector<std::array<float, 6>> partCorners; // each triangle's corners, the target's pixels bottom-up
+        std::vector<uint8_t> partWhole;                 // a corner behind the eye: taken as covering the whole target
+        const auto drawShaderBlendParts = [&](const Batch &batch, const float *matrix)
+        {
+            const uint32_t triangles = batch.count / 3u;
+            partCorners.resize(triangles);
+            partWhole.assign(triangles, 0);
+            const float sx = static_cast<float>(drawWidth) / screen.width, sy = static_cast<float>(drawHeight) / screen.height;
+            for (uint32_t t = 0; t < triangles; ++t)
+                for (uint32_t k = 0; k < 3u; ++k)
+                {
+                    const size_t at = static_cast<size_t>(batch.first) + t * 3u + k;
+                    if (at >= frame->vertices.size()) { partWhole[t] = 1; continue; }
+                    const auto &v = frame->vertices[at];
+                    const float x = matrix[0] * v.x + matrix[4] * v.y + matrix[8] * v.z + matrix[12];
+                    const float y = matrix[1] * v.x + matrix[5] * v.y + matrix[9] * v.z + matrix[13];
+                    const float w = matrix[3] * v.x + matrix[7] * v.y + matrix[11] * v.z + matrix[15];
+                    if (!(w > 0.0f)) { partWhole[t] = 1; continue; }
+                    partCorners[t][2 * k] = (x / w - screen.originX) * sx;
+                    partCorners[t][2 * k + 1] = static_cast<float>(drawHeight) - (y / w - screen.originY) * sy;
+                }
+            // Whether q lies outside one of p's edges (a degenerate p covers nothing).
+            const auto separated = [](const std::array<float, 6> &p, const std::array<float, 6> &q)
+            {
+                const float area = (p[2] - p[0]) * (p[5] - p[1]) - (p[4] - p[0]) * (p[3] - p[1]);
+                if (!(std::fabs(area) > 1e-6f))
+                    return true;
+                const float side = area > 0.0f ? 1.0f : -1.0f; // inside is to the left of each edge when positive
+                for (int e = 0; e < 3; ++e)
+                {
+                    const int i = e, j = (e + 1) % 3;
+                    const float ex = p[2 * j] - p[2 * i], ey = p[2 * j + 1] - p[2 * i + 1];
+                    const float margin = 0.01f * std::sqrt(ex * ex + ey * ey);
+                    bool outside = true;
+                    for (int c = 0; c < 3 && outside; ++c)
+                        outside = side * (ex * (q[2 * c + 1] - p[2 * i + 1]) - ey * (q[2 * c] - p[2 * i])) <= margin;
+                    if (outside)
+                        return true;
+                }
+                return false;
+            };
+            const auto overlap = [&](uint32_t a, uint32_t b)
+            { return partWhole[a] || partWhole[b] || (!separated(partCorners[a], partCorners[b]) && !separated(partCorners[b], partCorners[a])); };
+            for (uint32_t start = 0; start < triangles;)
+            {
+                uint32_t end = start + 1;
+                for (; end < triangles && end - start < 128u; ++end)
+                {
+                    bool hit = false;
+                    for (uint32_t t = start; t < end && !hit; ++t)
+                        hit = overlap(t, end);
+                    if (hit)
+                        break;
+                }
+                if (start)
+                {
+                    int x0 = 0, y0 = 0, x1 = drawWidth, y1 = drawHeight;
+                    bool whole = false;
+                    float lx = 1e30f, ly = 1e30f, hx = -1e30f, hy = -1e30f;
+                    for (uint32_t t = start; t < end; ++t)
+                    {
+                        whole = whole || partWhole[t];
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            lx = std::min(lx, partCorners[t][2 * c]); hx = std::max(hx, partCorners[t][2 * c]);
+                            ly = std::min(ly, partCorners[t][2 * c + 1]); hy = std::max(hy, partCorners[t][2 * c + 1]);
+                        }
+                    }
+                    if (!whole)
+                    {
+                        x0 = std::clamp(static_cast<int>(std::floor(lx)) - 1, 0, drawWidth);
+                        y0 = std::clamp(static_cast<int>(std::floor(ly)) - 1, 0, drawHeight);
+                        x1 = std::clamp(static_cast<int>(std::ceil(hx)) + 1, 0, drawWidth);
+                        y1 = std::clamp(static_cast<int>(std::ceil(hy)) + 1, 0, drawHeight);
+                    }
+                    if (x1 > x0 && y1 > y0)
+                    {
+                        if (drawingTarget) g.BindFramebuffer(gl::kFramebuffer, gpu.auxiliary[drawingTarget].fbo);
+                        else gpu.resolveColour(x0, y0, x1 - x0, y1 - y0);
+                        g.ActiveTexture(gl::kTexture0 + 3);
+                        g.BindTexture(gl::kTexture2D, gpu.blendDestination);
+                        g.CopyTexSubImage2D(gl::kTexture2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
+                        g.ActiveTexture(gl::kTexture0);
+                        g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
+                    }
+                }
+                g.DrawArrays(gl::kTriangles, static_cast<gl::GLint>(batch.first + start * 3u), static_cast<gl::GLsizei>((end - start) * 3u));
+                start = end;
+            }
+        };
         for (size_t index = 0; index < frame->batches.size(); ++index)
         {
             const Batch &batch = frame->batches[index];
@@ -2534,8 +2653,15 @@ void main()
                 }
                 alphaOverOne = as > 0x80u;
             }
+            // An additive GS blend (Cs x As + Cd) whose As passes 0x80 needs no copy of the target: the shader writes the
+            // term floor(Cs x As / 128) and the blender adds it (ONE, ONE). The copy is taken once per batch, so the
+            // shader blend lost every overlap inside one: a torch's flame particles kept only the last one's light (7x dim).
+            // The subtractive form (Cd - Cs x As, ALPHA 0x42) is as free of order: the term rounded up, reverse-subtracted.
+            const bool overOneTerm = alphaOverOne && m.blendC == 0u && m.blendD == 1u && !(m.fromFrame && m.source) && !palettePass;
+            const bool additiveOverOne = overOneTerm && m.blendA == 0u && m.blendB == 2u;
+            const bool subtractiveOverOne = overOneTerm && m.blendA == 2u && m.blendB == 0u;
             const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
-                                                   palettePass || alphaOverOne);
+                                                   palettePass || (alphaOverOne && !additiveOverOne && !subtractiveOverOne));
             // Material::alphaWeightedFilter: a texture blended by its own alpha times its colour.
             const bool blendsByAlpha = m.gsBlend ? m.blendC == 0u && (m.blendA == 0u || m.blendB == 0u)
                                                  : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
@@ -2543,9 +2669,9 @@ void main()
                                                   m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing ? 1 : 0);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
-            const bool truncatedAdd = Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
-                                      m.blend == Material::Blend::Additive;
-            g.Uniform1i(gpu.locTruncatedAdd, truncatedAdd ? 1 : 0);
+            const bool truncatedAdd = additiveOverOne || (Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
+                                                          m.blend == Material::Blend::Additive);
+            g.Uniform1i(gpu.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
             // Renderer::setGsAlphaArithmetic: (Cs - Cd) x As + Cd, from Blend::Alpha or a GS blend of that form (ALPHA 0x44).
             const bool gsAlphaForm = m.gsBlend && m.blendA == 0u && m.blendB == 1u && m.blendC == 0u && m.blendD == 1u;
             const bool truncatedAlpha = Renderer::instance().gsAlphaArithmetic() && !shaderBlend &&
@@ -2573,6 +2699,18 @@ void main()
                 const float form[4] = {float(m.blendA), float(m.blendB), float(m.blendC), float(m.blendD)};
                 g.Uniform4fv(gpu.locBlendForm, 1, form);
                 g.Uniform1f(gpu.locBlendFix, float(m.blendFix));
+            }
+            else if (additiveOverOne)
+            {
+                g.Enable(gl::kBlend);
+                g.BlendFuncSeparate(gl::kOne, gl::kOne, gl::kOne, gl::kZero);   // the alpha written as a GS blend writes it: As
+                g.BlendEquation(gl::kFuncAdd);
+            }
+            else if (subtractiveOverOne)
+            {
+                g.Enable(gl::kBlend);
+                g.BlendFuncSeparate(gl::kOne, gl::kOne, gl::kOne, gl::kZero);   // as applyGsBlend's form 6 (D - Cs x C)
+                g.BlendEquation(gl::kFuncReverseSubtract);
             }
             else if (truncatedAlpha)
             {
@@ -2869,6 +3007,13 @@ void main()
                 g.Uniform1i(gpu.depthImage.tex, 0);
                 g.DrawArrays(gl::kTriangles, static_cast<gl::GLint>(batch.first), static_cast<gl::GLsizei>(batch.count));
                 g.UseProgram(gpu.shader);
+                continue;
+            }
+            if (shaderBlend && !m.lines && batch.count > 3u)
+            {
+                // The GS blends each primitive over the ones before it; the shader reads the copy taken before the
+                // batch. Overlapping triangles go in separate parts, the copy taken again (their rectangle) between.
+                drawShaderBlendParts(batch, matrix);
                 continue;
             }
             g.DrawArrays(m.lines ? gl::kLines : gl::kTriangles, static_cast<gl::GLint>(batch.first), static_cast<gl::GLsizei>(batch.count));
