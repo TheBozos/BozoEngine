@@ -163,6 +163,7 @@ namespace bozo
         modulesLow_ = std::min(modulesLow_, start);
         modulesHigh_ = std::max(modulesHigh_, end);
         lastModule_ = nullptr; // the vector may have moved
+        forgetCalls();
     }
 
     const FunctionTable::Module *FunctionTable::moduleAt(uint32_t address, bool &reserved) const
@@ -238,6 +239,31 @@ namespace bozo
             it->function = fn;
         else
             overrides_.insert(it, BozoFunctionEntry{address, fn});
+        forgetCalls();
+    }
+
+    RecompiledFunction FunctionTable::callTarget(uint32_t address, bool &isOverride) const
+    {
+        const bool cacheable = address < modulesLow_ || address >= modulesHigh_; // a module's code may change
+        CachedCall *slot = nullptr;
+        if (cacheable)
+        {
+            if (!calls_)
+                calls_.reset(new CachedCall[kCallCache]);
+            slot = &calls_[(address >> 2u) & (kCallCache - 1u)];
+            if (slot->tag == address + 1u)
+            {
+                isOverride = slot->isOverride;
+                return slot->function;
+            }
+        }
+        RecompiledFunction fn = override(address);
+        isOverride = fn != nullptr;
+        if (!fn)
+            fn = generated(address);
+        if (slot && fn)
+            *slot = CachedCall{address + 1u, isOverride, fn};
+        return fn;
     }
 
     RecompiledFunction FunctionTable::override(uint32_t address) const
@@ -252,8 +278,11 @@ using bozo::GuestMemory;
 
 void bozo_call_indirect(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t target)
 {
-    if (RecompiledFunction o = rt->functions.override(target))
+    bool isOverride = false;
+    RecompiledFunction fn = rt->functions.callTarget(target, isOverride);
+    if (fn && isOverride)
     {
+        RecompiledFunction o = fn;
         ctx->pc = target;
         o(rdram, ctx, rt);
         // It returned to its caller (what a tail call's caller returns to), unless a stop was deferred inside a native
@@ -262,9 +291,9 @@ void bozo_call_indirect(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t
             ctx->pc = ctx->r[31].uw[0];
         return;
     }
-    if (RecompiledFunction f = rt->functions.generated(target))
+    if (fn)
     {
-        f(rdram, ctx, rt);
+        fn(rdram, ctx, rt);
         return;
     }
     rt->services->unknownTarget(rdram, ctx, rt, target);

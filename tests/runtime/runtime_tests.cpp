@@ -83,6 +83,24 @@ int main()
     eq("override sees its address in pc", g_overridePc, 0x100100u);
     eq("unknown target to the services", services.unknown, 0x100200u);
 
+    // The indirect calls' cache: a target called again keeps its answer; an override set afterwards wins at once, and
+    // an unknown target is never kept (its function may be bound later).
+    bozo_call_indirect(rt->memory.ram(), &ctx, rt.get(), 0x100000u);
+    eq("cached generated", g_calls[0], 2);
+    rt->functions.setOverride(0x100000u, over);
+    bozo_call_indirect(rt->memory.ram(), &ctx, rt.get(), 0x100000u);
+    eq("an override set after the cache filled", g_calls[2], 2);
+    eq("its pc", g_overridePc, 0x100000u);
+    eq("the generated one no longer", g_calls[0], 2);
+    static const BozoFunctionEntry table2[] = {{0x100000u, fnA}, {0x100100u, fnB}, {0x100200u, fnA}};
+    rt->functions.setGenerated(table2, 3);
+    bozo_call_indirect(rt->memory.ram(), &ctx, rt.get(), 0x100200u);
+    eq("a target unknown at first, bound later", g_calls[0], 3);
+    rt->functions.clearOverrides();
+    bozo_call_indirect(rt->memory.ram(), &ctx, rt.get(), 0x100000u);
+    eq("overrides cleared", g_calls[0], 4);
+    rt->functions.setOverride(0x100100u, over);
+
     // Two statically compiled modules share a slot. Only the resident image may execute or resume.
     const BozoFunctionEntry modA[] = {{0x200000u, fnA}};
     const BozoFunctionEntry modB[] = {{0x200000u, fnB}};
