@@ -37,6 +37,8 @@ without writing them:
   borderless full screen; the controller it reports names the buttons; the log says it started the game
   (`bozo/app/recomp_launcher.h`, which a port's own launcher can read to start the game at once and skip its updates).
 - **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
+- **Memory cards:** saves imported from or exported to a PS2 memory card file (`.ps2`, PCSX2's), in F2's Memory
+  cards tab (`Game::memoryCards`; [libraries.md section 7.1](docs/specs/libraries.md)).
 - **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD
   (Windows).
 - **Its own tabs** beside Controls and Video (`bozo/app/settings_tabs.h`): cheats, a port's own options, drawn with

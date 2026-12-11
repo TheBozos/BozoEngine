@@ -36,6 +36,7 @@ add_library(bozo_libs STATIC
   libs/pad2.cpp
   libs/timer.cpp
   libs/mc.cpp
+  libs/mc_image.cpp
   libs/cd.cpp
   libs/vu0.cpp
   libs/io.cpp
@@ -146,6 +147,7 @@ if(BOZO_APP)
     app/video_settings.cpp
     app/panel.cpp
     app/profiler_tab.cpp
+    app/memcard_tab.cpp
     app/reshade_bridge.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)

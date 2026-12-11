@@ -69,6 +69,9 @@ namespace bozo::app
         // Save states (bozo/state.h), from the window's thread, by slot (0-9): F6 / Shift+F6 picks the slot, F5 saves
         // it, F7 loads it (unset: no keys). A FreeHost port sets them to requestSave / requestLoad of stateSlotPath(slot).
         std::function<void(int slot)> saveState, loadState;
+        // The memory cards' folder (FreeOptions::cardDir: libmc's mc0 and mc1), for the settings window's Memory cards
+        // tab: saves imported from or exported to a PS2 memory card file (.ps2). Empty: no tab.
+        std::string memoryCards;
     };
 
     // A save state slot's file: the user folder's states/slotN.state (made when missing), or the current folder's

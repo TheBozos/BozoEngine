@@ -324,7 +324,7 @@ Native: `sceMcInit`, `sceMcGetInfo`, `sceMcGetDir`, `sceMcSync`; and, not checke
 
 Two PS2 memory cards (ports 1 and 2, slot 0), formatted (`McCard`, `bozo/libs/mc.h`), each backed by a host folder
 (`<dir>/mc0`, `<dir>/mc1`: a card's folders and files as host folders and files, loaded at the first card call and
-written as they change) or by memory alone (`bozo-run`'s default: a fresh, empty card every run, as the reference's
+written as they change) (section 7.1: saves moved between such a folder and a PS2 card image) or by memory alone (`bozo-run`'s default: a fresh, empty card every run, as the reference's
 test user folder; `--card-dir <dir>` for host files). Every operation finishes inside its call; `sceMcSync` hands its
 result over.
 
@@ -334,6 +334,46 @@ result over.
 | `sceMcGetInfo(port, slot, type, free, format)` | 0; writes type 2 (PS2 card), the free clusters (`0x2000` on an empty 8 MB card), format 1 at once (each pointer when not null); its result is -1 at the first call on a port after `sceMcInit` (and before it), 0 after |
 | `sceMcGetDir(port, slot, name, mode, maxent, table)` | 0; writes the matching entries at once (64-byte `sceMcTblGetDir`: created and modified dates, size, attributes, name); a listing with a wildcard starts with `.` and `..` (attributes `0x80a3`, the date 2001-06-18 12:00:00: the reference's deterministic clock, as `sceCdReadClock`); its result is the count, -4 when nothing matches (a folder that is not there included), 0 for a continued listing past its end |
 | `sceMcSync(mode, cmd, result)` | 1; writes the last operation's result (not `cmd`) |
+
+### 7.1 Card images (`bozo/libs/mc_image.h`)
+
+A port's card folder and an 8 MB PS2 memory card image (`.ps2`, the 8,650,752 bytes PCSX2 keeps: 16,384 pages of 512
+bytes, each followed by 16 spare bytes) exchange saves, both ways, written from the card's published layout (no
+emulator's or other tool's code):
+
+- **The card.** The superblock (page 0: "Sony PS2 Memory Card Format 1.2.0.0", 512-byte pages, 2 a cluster, 16 a block,
+  8192 clusters, files from cluster 41 for 8135 clusters, the root at 0, backup blocks 1023 and 1022, the indirect FAT
+  cluster 8, card type 2, flags `0x2B`); the indirect FAT cluster lists the FAT clusters (9 to 40); a FAT entry is free
+  (`0x7FFFFFFF`), the next cluster (`0x80000000 |`) or the last (`0xFFFFFFFF`). A folder is a chain of 512-byte entries
+  (mode, length, created date, first cluster, `.`'s index in its parent, modified date, attributes, name at `0x40`),
+  `.` and `..` first; dates are the console's clock, Japan time.
+- **The ECC.** 3 bytes per 128 data bytes in the page's spare bytes (then 4 zero): a column parity starting at `0x77`
+  (bits 0-2 the parities of the bits masked `0x55`, `0x33`, `0x0F` over the chunk, bits 4-6 of `0xAA`, `0xCC`, `0xF0`)
+  and two line parities starting at `0x7F`, xored with the index (inverted for the first) of each byte with an odd
+  number of set bits. An empty page's is `77 7F 7F`; an erased page (`0xFF` with `0xFF` spare bytes) has none. Page 1,
+  the superblock cluster's second half, is not checked: PCSX2's cards keep bytes there under an empty page's ECC.
+- **Built.** A card is built whole, as a newly formatted one holding the saves (in their order, files then folders
+  given clusters one after the other; the second backup block erased, the first zero); the root's dates are the latest
+  save's, so the same saves give the same bytes.
+- **The folder.** A save is a folder of `mc0`; its files are listed in `McCard`'s order (creation time where the host
+  keeps one, else write time, then the name); a file's date is its write time, set from the card's on import.
+- **Import** (`importSaves`): each save written whole to `<card folder>.importing`, then moved in; a save already there
+  is moved to `<card folder>.backup-<date>` first. **Export** (`exportSaves`): a new card, or, when the file is a card
+  already, added to its own saves (a save of the same name replaced) after a copy to `<card>.bak`; a file of another
+  size is not overwritten; written to `<card>.tmp`, then renamed.
+
+The settings window's **Memory cards** tab (F2, `runtime/app/memcard_tab.cpp`, shown when the port sets
+`Game::memoryCards` to its card folder) lists each card's saves with two buttons, the files picked in the system's own
+dialogs (SDL's: Windows', and on Linux the desktop portal's or zenity's, X11 or Wayland), opened in the folder last
+used, else PCSX2's cards folder where one is found (`~/.config/PCSX2/memcards`, the Flatpak's, `Documents\PCSX2\memcards`;
+under Wine the Linux home through drive Z:, `WINEHOMEDIR`): a dialog cannot reach a hidden folder itself. *Import from a card file*
+lists the file's saves, ticked: this game's (the boot ELF's product code in the save's name: `SCES_533.12` ticks
+`BESCES-53312SC3`) and the ones the port's card has already, says which replace the port's, and on confirmation closes the game and imports once its thread has
+ended (the game holds its card in memory and writes it back as it saves: a save replaced under it could be written
+over), then a message box says what was done. *Export to a card file* writes at once. `tools/memcard/ps2_memcard.py`
+does the same from a terminal (`list`, `check`, `import`, `export`, `selftest`; the test bench's); both build the same
+bytes from the same saves. Tests: `mc_image` (`tests/libs/mc_image_tests.cpp`; a card file as its argument is read,
+checked and built again).
 
 What TMB does at boot, on the fresh cards: `GetInfo` on both ports (-1, then 0), `GetDir("*")` on the root (`.` and
 `..`: no `BASCUS-97101` folder yet), `GetDir("BASCUS-97101/globalFile")` on both ports (-4). Boot and match1p: 43

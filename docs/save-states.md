@@ -71,6 +71,7 @@ host.stateSections()->add({"myport",
 game.saveState = [&](int slot) { host.requestSave(bozo::app::stateSlotPath(slot)); };
 game.loadState = [&](int slot) { host.requestLoad(bozo::app::stateSlotPath(slot)); };
 host.onStateMessage = [](bool, const std::string &m) { bozo::app::notify(m); };
+game.memoryCards = options.cardDir;  // F2's Memory cards tab: saves from and to a .ps2 card file
 ```
 
 A port's section walks its fields with `bozo::state::fields` (scalars, enums, strings, `std::vector`, `deque`,
