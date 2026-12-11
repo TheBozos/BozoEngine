@@ -292,7 +292,10 @@ namespace bozo::app
             SDL_Quit();
             return 3;
         }
-        SDL_GL_SetSwapInterval(options.vsync ? 1 : 0);
+        // The game's own vsync: the window's option (--no-vsync turns it off) and the Video tab's (video.ini's vsync, live).
+        const auto vsyncWanted = [&] { return options.vsync && (!videoSettings || video::current().vsync); };
+        bool swapVsync = vsyncWanted();
+        SDL_GL_SetSwapInterval(swapVsync ? 1 : 0);
         const render::gl::Api &g = render::gl::api();
         std::fprintf(stderr, "[window] OpenGL %s, %s (%s)\n", reinterpret_cast<const char *>(g.GetString(render::gl::kVersion)),
                      reinterpret_cast<const char *>(g.GetString(render::gl::kRenderer)),
@@ -682,9 +685,12 @@ namespace bozo::app
                 }
             }
             const int rate = renderer.interpolating() ? renderer.frameRate() : 0;
-            if (rate != swapRate)
+            if (const bool vsync = vsyncWanted(); rate != swapRate || vsync != swapVsync)
             {
-                SDL_GL_SetSwapInterval(rate > 0 ? 0 : rate < 0 ? 1 : (options.vsync ? 1 : 0));
+                SDL_GL_SetSwapInterval(rate > 0 ? 0 : rate < 0 ? 1 : (vsync ? 1 : 0));
+                if (vsync != swapVsync)
+                    std::fprintf(stderr, "[window] vsync %s\n", vsync ? "on" : "off");
+                swapVsync = vsync;
                 swapRate = rate;
                 nextPresent = Clock::now();
             }
@@ -965,7 +971,7 @@ namespace bozo::app
                 static double periodUs = 0.0;
                 static uint32_t steady = 0;
                 static bool locked = false;
-                if (rate == 0 && options.vsync && !options.lockstep && !options.hidden && !noFinish)
+                if (rate == 0 && swapVsync && !options.lockstep && !options.hidden && !noFinish)
                 {
                     g.Finish();
                     const Clock::time_point swapped = Clock::now();

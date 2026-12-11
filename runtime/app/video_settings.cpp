@@ -168,6 +168,8 @@ namespace bozo::app::video
                     parseSwitch(value, settings.widescreen);
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
+                else if (name == "vsync")
+                    parseSwitch(value, settings.vsync);
             }
         }
 
@@ -343,6 +345,24 @@ namespace bozo::app::video
         return (dir.empty() ? std::filesystem::path("video.ini") : dir / "video.ini").string();
     }
 
+    bool defaultVsync()
+    {
+#if defined(_WIN32)
+        static const bool wine = [] {
+            SDL_SharedObject *ntdll = SDL_LoadObject("ntdll.dll");
+            const bool found = ntdll && SDL_LoadFunction(ntdll, "wine_get_version") != nullptr;
+            if (ntdll)
+                SDL_UnloadObject(ntdll);
+            return found;
+        }();
+        return !wine;
+#elif defined(__linux__)
+        return false;
+#else
+        return true;
+#endif
+    }
+
     void loadAtStartup(int defaultWidth, int defaultHeight)
     {
         Settings settings;
@@ -381,6 +401,8 @@ namespace bozo::app::video
             parseSwitch(wide, settings.widescreen);
         if (const char *fast = std::getenv("PS2X_FAST_FORWARD"); fast && *fast)
             parseFastForward(fast, settings.fastForward);
+        if (const char *vsync = std::getenv("PS2X_VSYNC"); vsync && *vsync)
+            parseSwitch(vsync, settings.vsync);
         sanitize(settings);
         g_current = settings;
         g_current.mode = WindowMode::Windowed; // the window opens as a window; applyAtStartup goes on from there
@@ -583,6 +605,9 @@ namespace bozo::app::video
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
+                "# vsync: on (each picture waits for the monitor's refresh) or off (the desktop's compositor alone syncs it: on\n"
+                "# Linux a wait fewer, a picture sooner; may tear without a compositor; PS2X_VSYNC). Unset: off on Linux\n"
+                "# (native, or under Wine/Proton), on elsewhere.\n"
                 "\n[video]\n"
              << "size = " << s.width << "x" << s.height << "\n"
              << "mode = " << modeName(s.mode) << "\n"
@@ -597,6 +622,8 @@ namespace bozo::app::video
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
              << "widescreen = " << (s.widescreen ? "on" : "off") << "\n";
+        if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
+            file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())
             file << "texture_pack = " << s.texturePack << "\n";
         return static_cast<bool>(file);
