@@ -26,6 +26,16 @@ namespace bozo::app::ui
     // A copy, in registration order.
     std::vector<Tab> tabs();
 
+    // Options a port adds to the Video tab, drawn after the engine's picture options and the texture pack's (ImGui widgets or the rows below,
+    // the window's thread). A second registration replaces the first; none: nothing drawn.
+    void registerVideoOptions(std::function<void()> draw);
+    std::function<void()> videoOptions();
+
+    // A port whose texture pack has every texture in HD: the textures' upscaling off and greyed out in the Video tab
+    // while a texture pack is on (it would only make slow copies of what the pack lacks). Off by default.
+    void setUpscaleOffWithTexturePack(bool on);
+    bool upscaleOffWithTexturePack();
+
     // ---- The settings window's look, for a tab's own settings (call from its draw callback) ----
     // A tab's settings as rows: the label (and a line saying what it does) on the left, its control on the right, on a
     // rounded card that is outlined while a gamepad or the keyboard is on it. Each returns true when the value changed.

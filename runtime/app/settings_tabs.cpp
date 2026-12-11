@@ -38,6 +38,36 @@ namespace bozo::app::ui
         return g_tabs;
     }
 
+    namespace
+    {
+        std::function<void()> g_videoOptions;
+        bool g_upscaleOffWithPack = false;
+    }
+
+    void registerVideoOptions(std::function<void()> draw)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_videoOptions = std::move(draw);
+    }
+
+    std::function<void()> videoOptions()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_videoOptions;
+    }
+
+    void setUpscaleOffWithTexturePack(bool on)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_upscaleOffWithPack = on;
+    }
+
+    bool upscaleOffWithTexturePack()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_upscaleOffWithPack;
+    }
+
     // ---- The look ----
 
     const Palette &palette()
