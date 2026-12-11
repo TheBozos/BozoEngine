@@ -122,7 +122,7 @@ namespace bozo::app::input
     const char *actionLabel(int action);  // "Cross", "Left stick up", ...
     std::string bindingName(const Binding &binding); // "key:SPACE", "pad:RIGHT_FACE_DOWN", "mouse:LEFT", ...
     // For the player: bindingName, with a gamepad's face buttons and shoulders as that controller labels them
-    // ("pad:A" or "pad:Cross"; Unknown keeps bindingName).
+    // ("pad:A", "pad:Cross", or a Switch controller's "pad:B"; Unknown keeps bindingName).
     std::string bindingLabel(const Binding &binding, PadStyle style);
     // The style of the gamepad a player gets (input.ini's choice, else the player's among those plugged in), else
     // RecompLauncher's controller when it started the game (Unknown: neither).

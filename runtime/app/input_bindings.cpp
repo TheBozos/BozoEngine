@@ -529,6 +529,38 @@ namespace bozo::app::input
     {
         if (binding.source != Source::GamepadButton || style == PadStyle::Unknown)
             return bindingName(binding);
+        // A Switch controller: SDL's buttons by place (south, east, west, north), its letters where Nintendo prints them
+        // (B at the bottom, A at the right, Y at the left, X at the top), its shoulders L and R, its triggers ZL and ZR.
+        if (style == PadStyle::Switch)
+            switch (binding.code)
+            {
+            case SDL_GAMEPAD_BUTTON_SOUTH:
+                return "pad:B";
+            case SDL_GAMEPAD_BUTTON_EAST:
+                return "pad:A";
+            case SDL_GAMEPAD_BUTTON_WEST:
+                return "pad:Y";
+            case SDL_GAMEPAD_BUTTON_NORTH:
+                return "pad:X";
+            case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+                return "pad:L";
+            case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+                return "pad:R";
+            case kLeftTriggerButton:
+                return "pad:ZL";
+            case kRightTriggerButton:
+                return "pad:ZR";
+            case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+                return "pad:LS";
+            case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+                return "pad:RS";
+            case SDL_GAMEPAD_BUTTON_START:
+                return "pad:+";
+            case SDL_GAMEPAD_BUTTON_BACK:
+                return "pad:-";
+            default:
+                return bindingName(binding);
+            }
         const bool xbox = style == PadStyle::Xbox;
         switch (binding.code)
         {
@@ -574,6 +606,12 @@ namespace bozo::app::input
             case SDL_GAMEPAD_TYPE_XBOX360:
             case SDL_GAMEPAD_TYPE_XBOXONE:
                 style = PadStyle::Xbox;
+                break;
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+                style = PadStyle::Switch;
                 break;
             default:
                 style = PadStyle::Unknown;
