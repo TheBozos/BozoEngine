@@ -3,6 +3,7 @@
 //
 // See bozo/app/audio_device.h.
 #include "bozo/app/audio_device.h"
+#include "bozo/app/live_debug.h"
 
 #include <SDL3/SDL.h>
 
@@ -144,7 +145,7 @@ namespace bozo::app
                 s.ratio = ratio;
             }
         }
-        if (m_options.stats && std::chrono::steady_clock::now() >= s.nextStats)
+        if (debug::on(debug::audioStats, m_options.stats) && std::chrono::steady_clock::now() >= s.nextStats) // or a settings window's
         {
             s.nextStats += std::chrono::seconds(2);
             const uint64_t underruns = s.underruns.load(std::memory_order_relaxed);

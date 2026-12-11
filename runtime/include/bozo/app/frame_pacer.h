@@ -28,6 +28,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/frame_waits.h"
+#include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
 #include "bozo/app/precise_sleep.h"
 
@@ -254,7 +255,7 @@ private:
             const char *value = std::getenv("PS2X_FRAME_STATS");
             return value && *value == '1';
         }();
-        return wanted;
+        return debug::on(debug::frameStats, wanted); // or a settings window's choice, while the game runs
     }
 
     // The calling thread's processor time and the wall clock, in one unit each: on Windows its cycles
