@@ -28,6 +28,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/frame_waits.h"
+#include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
 #include "bozo/app/precise_sleep.h"
 
@@ -158,7 +159,11 @@ public:
         FrameWait::gameThread() = true;
         Clock::time_point now = Clock::now();
         Clock::time_point due{};
-        if (statsWanted() && m_frames.load(std::memory_order_relaxed) != 0u)
+        const bool stats = statsWanted();
+        if (stats && !m_statsOn)
+            restartStats();
+        m_statsOn = stats;
+        if (stats && m_frames.load(std::memory_order_relaxed) != 0u)
             recordWork(std::chrono::duration<double>(now - m_lastReturn).count(), cap, now, cpuShare(m_returnMark, cpuMark()));
         if (m_frames.load(std::memory_order_relaxed) == 0u)
             m_previous = now - std::chrono::microseconds(1000000 / std::max<uint32_t>(cap, 60u));
@@ -229,7 +234,7 @@ public:
                                                    : std::min(std::chrono::duration<double>(next - m_previous).count(), kMaxStepSeconds);
         m_previous = next;
         m_lastReturn = Clock::now();
-        if (statsWanted())
+        if (m_statsOn)
             m_returnMark = cpuMark();
         m_lastStep.store(step, std::memory_order_relaxed);
         m_frames.fetch_add(1u, std::memory_order_relaxed);
@@ -254,7 +259,7 @@ private:
             const char *value = std::getenv("PS2X_FRAME_STATS");
             return value && *value == '1';
         }();
-        return wanted;
+        return debug::on(debug::frameStats, wanted);
     }
 
     // The calling thread's processor time and the wall clock, in one unit each: on Windows its cycles
@@ -287,6 +292,25 @@ private:
         if (from.wall == 0u || to.wall <= from.wall || to.thread < from.thread)
             return -1.0;
         return std::min(1.0, static_cast<double>(to.thread - from.thread) / static_cast<double>(to.wall - from.wall));
+    }
+
+    void clearStats()
+    {
+        std::fill(std::begin(m_waitSum), std::end(m_waitSum), 0.0);
+        std::fill(std::begin(m_overWaitSum), std::end(m_overWaitSum), 0.0);
+        m_cpuSum = m_cpuWall = m_overCpuSum = m_overWall = 0.0;
+        m_workSum = m_workMax = 0.0;
+        m_workFrames = m_workOver = 0u;
+        std::fill(std::begin(m_workHistogram), std::end(m_workHistogram), 0u);
+    }
+
+    void restartStats()
+    {
+        clearStats();
+        const auto &waits = FrameWait::totals();
+        std::copy(std::begin(waits), std::end(waits), std::begin(m_waitSeen));
+        m_statsSince = {};
+        m_returnMark = {};
     }
 
     void recordWork(double seconds, uint32_t cap, std::chrono::steady_clock::time_point now, double onCpu)
@@ -354,12 +378,7 @@ private:
         logLater("[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms%s%s%s\n",
                      static_cast<unsigned long long>(m_workFrames), m_workSum / m_workFrames, (bin + 1u) / 4.0, m_workMax,
                      static_cast<unsigned long long>(m_workOver), cap ? 1000.0 / cap : 0.0, share, waited, pc);
-        std::fill(std::begin(m_waitSum), std::end(m_waitSum), 0.0);
-        std::fill(std::begin(m_overWaitSum), std::end(m_overWaitSum), 0.0);
-        m_cpuSum = m_cpuWall = m_overCpuSum = m_overWall = 0.0;
-        m_workSum = m_workMax = 0.0;
-        m_workFrames = m_workOver = 0u;
-        std::fill(std::begin(m_workHistogram), std::end(m_workHistogram), 0u);
+        clearStats();
         m_statsSince = now;
     }
 
@@ -372,6 +391,7 @@ private:
     std::chrono::steady_clock::time_point m_lastReturn{};
     uint64_t m_displaySeen = 0;
     // PS2X_FRAME_STATS (the game's thread only)
+    bool m_statsOn = false;
     std::chrono::steady_clock::time_point m_statsSince{};
     double m_workSum = 0.0, m_workMax = 0.0;
     uint64_t m_workFrames = 0u, m_workOver = 0u;
