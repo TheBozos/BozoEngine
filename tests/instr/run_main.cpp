@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 
 using namespace itest;
@@ -16,7 +17,10 @@ int main(int argc, char **argv)
 {
     const char *filter = argc > 1 ? argv[1] : nullptr;
     const auto &cases = allCases();
-    std::unique_ptr<uint8_t[]> ram(new uint8_t[bozo::kRamSize]);
+    // RAM then the scratchpad, one block as the runtime's GuestMemory (runtime.h, kFlatScratchpadOffset): the generated
+    // code reaches the scratchpad in place, right after RAM.
+    constexpr uint32_t kScratchpadInFlat = 0x2000000u;
+    std::unique_ptr<uint8_t[]> ram(new uint8_t[kScratchpadInFlat + sizeof(Runtime::scratchpad)]);
     auto rt = std::make_unique<Runtime>();
     int passed = 0, failed = 0;
     for (size_t i = 0; i < cases.size(); ++i)
@@ -25,7 +29,7 @@ int main(int argc, char **argv)
         if (filter && c.name.find(filter) == std::string::npos)
             continue;
         const Env e = envFor(i);
-        std::fill(ram.get(), ram.get() + bozo::kRamSize, uint8_t(0));
+        std::fill(ram.get(), ram.get() + kScratchpadInFlat + sizeof(Runtime::scratchpad), uint8_t(0));
         *rt = Runtime();
         rt->table = instr_function_table;
         rt->tableSize = instr_function_count;
@@ -43,7 +47,9 @@ int main(int argc, char **argv)
             k.eq("function in the table", 0, 1);
         else
         {
+            std::memcpy(ram.get() + kScratchpadInFlat, rt->scratchpad, sizeof(rt->scratchpad));
             fn->function(ram.get(), ctx.get(), rt.get());
+            std::memcpy(rt->scratchpad, ram.get() + kScratchpadInFlat, sizeof(rt->scratchpad));
             c.check(k, *ctx, ram.get(), *rt);
             for (const auto &ev : rt->events)
                 if (ev.rfind("unimplemented", 0) == 0 || ev.rfind("unknown-target", 0) == 0)

@@ -70,11 +70,18 @@ namespace bozo
             bozo_io_write(ctx, rt, addr, sizeof(T), static_cast<uint64_t>(v));
     }
 
+    // The scratchpad (16 KB at 0x70000000) lies right after RAM in the runtime's flat block (GuestMemory, runtime.h:
+    // kFlatScratchpadOffset 0x2000000), and rdram is that block's start: reached in place as RAM is, instead of two
+    // calls an access (bozo_memory_slow, GuestMemory::flatOffset). The same bytes either way.
+    constexpr uint32_t kScratchpadAt = 0x70000000u, kScratchpadSize = 0x4000u, kScratchpadInFlat = 0x2000000u;
+
     template <typename T>
     BOZO_INLINE T load(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr)
     {
         if (BOZO_LIKELY(addr <= kRamSize - sizeof(T)))
             return loadRaw<T>(rdram + addr);
+        if (BOZO_LIKELY(addr - kScratchpadAt <= kScratchpadSize - sizeof(T)))
+            return loadRaw<T>(rdram + kScratchpadInFlat + (addr - kScratchpadAt));
         return loadSlow<T>(rdram, ctx, rt, addr);
     }
     template <typename T>
@@ -82,6 +89,8 @@ namespace bozo
     {
         if (BOZO_LIKELY(addr <= kRamSize - sizeof(T)))
             storeRaw<T>(rdram + addr, v);
+        else if (BOZO_LIKELY(addr - kScratchpadAt <= kScratchpadSize - sizeof(T)))
+            storeRaw<T>(rdram + kScratchpadInFlat + (addr - kScratchpadAt), v);
         else
             storeSlow<T>(rdram, ctx, rt, addr, v);
     }
@@ -93,6 +102,11 @@ namespace bozo
         if (BOZO_LIKELY(addr < kRamSize))
         {
             std::memcpy(out, rdram + addr, 16);
+            return;
+        }
+        if (BOZO_LIKELY(addr - kScratchpadAt < kScratchpadSize))
+        {
+            std::memcpy(out, rdram + kScratchpadInFlat + (addr - kScratchpadAt), 16);
             return;
         }
         if (uint8_t *p = bozo_memory_slow(rdram, rt, addr, 16, false))
@@ -110,6 +124,11 @@ namespace bozo
         if (BOZO_LIKELY(addr < kRamSize))
         {
             std::memcpy(rdram + addr, in, 16);
+            return;
+        }
+        if (BOZO_LIKELY(addr - kScratchpadAt < kScratchpadSize))
+        {
+            std::memcpy(rdram + kScratchpadInFlat + (addr - kScratchpadAt), in, 16);
             return;
         }
         if (uint8_t *p = bozo_memory_slow(rdram, rt, addr, 16, true))
