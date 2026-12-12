@@ -529,8 +529,6 @@ namespace bozo::app::input
     {
         if (binding.source != Source::GamepadButton || style == PadStyle::Unknown)
             return bindingName(binding);
-        // A Switch controller: SDL's buttons by place (south, east, west, north), its letters where Nintendo prints them
-        // (B at the bottom, A at the right, Y at the left, X at the top), its shoulders L and R, its triggers ZL and ZR.
         if (style == PadStyle::Switch)
             switch (binding.code)
             {
@@ -608,8 +606,6 @@ namespace bozo::app::input
                 style = PadStyle::Xbox;
                 break;
             case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
             case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
                 style = PadStyle::Switch;
                 break;

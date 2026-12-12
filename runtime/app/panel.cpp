@@ -175,9 +175,9 @@ namespace bozo::app
                 case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
                     return "D-pad right";
                 case SDL_GAMEPAD_BUTTON_BACK:
-                    return style == PadStyle::PlayStation ? "Share" : "View";
+                    return style == PadStyle::PlayStation ? "Share" : style == PadStyle::Switch ? "-" : "View";
                 case SDL_GAMEPAD_BUTTON_START:
-                    return style == PadStyle::PlayStation ? "Options" : "Menu";
+                    return style == PadStyle::PlayStation ? "Options" : style == PadStyle::Switch ? "+" : "Menu";
                 case SDL_GAMEPAD_BUTTON_GUIDE:
                     return "Guide";
                 case SDL_GAMEPAD_BUTTON_TOUCHPAD:
