@@ -21,6 +21,7 @@ namespace bozo::app
         Unknown,
         Xbox,
         PlayStation,
+        Switch, // a Nintendo Switch controller (from SDL's gamepad type; RecompLauncher names xbox or playstation only)
     };
 
     struct RecompLauncher
@@ -57,6 +58,6 @@ namespace bozo::app
 
     inline const char *padStyleName(PadStyle style)
     {
-        return style == PadStyle::Xbox ? "xbox" : style == PadStyle::PlayStation ? "playstation" : "unknown";
+        return style == PadStyle::Xbox ? "xbox" : style == PadStyle::PlayStation ? "playstation" : style == PadStyle::Switch ? "switch" : "unknown";
     }
 }
