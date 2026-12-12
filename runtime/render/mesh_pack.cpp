@@ -11,9 +11,12 @@
 
 namespace bozo::render::packs
 {
+    // zlib's CRC-32, eight bytes a step (slicing by 8: the same value as a byte at a time, about four times as fast). A
+    // leaf's binding checks a whole leaf (up to 4.5 MB) on the game's thread right after its read, twice (the meshes', the
+    // 2D's): a byte at a time it took about 17 ms, a hitch at each load.
     uint32_t crc32(const uint8_t *data, size_t size)
     {
-        static uint32_t s_table[256];
+        static uint32_t s_table[8][256];
         static const bool s_made = []
         {
             for (uint32_t i = 0; i < 256u; ++i)
@@ -21,14 +24,26 @@ namespace bozo::render::packs
                 uint32_t c = i;
                 for (int k = 0; k < 8; ++k)
                     c = (c & 1u) ? 0xedb88320u ^ (c >> 1) : c >> 1;
-                s_table[i] = c;
+                s_table[0][i] = c;
             }
+            for (uint32_t i = 0; i < 256u; ++i)
+                for (int t = 1; t < 8; ++t)
+                    s_table[t][i] = (s_table[t - 1][i] >> 8) ^ s_table[0][s_table[t - 1][i] & 0xffu];
             return true;
         }();
         (void)s_made;
         uint32_t c = 0xffffffffu;
-        for (size_t i = 0; i < size; ++i)
-            c = s_table[(c ^ data[i]) & 0xffu] ^ (c >> 8);
+        for (; size >= 8u; size -= 8u, data += 8)
+        {
+            const uint32_t lo = (static_cast<uint32_t>(data[0]) | static_cast<uint32_t>(data[1]) << 8 | static_cast<uint32_t>(data[2]) << 16 |
+                                 static_cast<uint32_t>(data[3]) << 24) ^ c;
+            const uint32_t hi = static_cast<uint32_t>(data[4]) | static_cast<uint32_t>(data[5]) << 8 | static_cast<uint32_t>(data[6]) << 16 |
+                                static_cast<uint32_t>(data[7]) << 24;
+            c = s_table[7][lo & 0xffu] ^ s_table[6][(lo >> 8) & 0xffu] ^ s_table[5][(lo >> 16) & 0xffu] ^ s_table[4][lo >> 24] ^
+                s_table[3][hi & 0xffu] ^ s_table[2][(hi >> 8) & 0xffu] ^ s_table[1][(hi >> 16) & 0xffu] ^ s_table[0][hi >> 24];
+        }
+        for (; size; --size, ++data)
+            c = s_table[0][(c ^ *data) & 0xffu] ^ (c >> 8);
         return c ^ 0xffffffffu;
     }
 
@@ -216,6 +231,12 @@ namespace bozo::render::packs
         std::lock_guard<std::mutex> lock(m_mutex);
         if (replace)
             m_images.clear();
+        // The images this one covers whole: never found again (find takes the last image holding an address), dropped. Kept,
+        // the list grew with every load of a session, and every lookup (a draw's page, a part's model) went through it all.
+        const uint64_t end = static_cast<uint64_t>(base) + size;
+        m_images.erase(std::remove_if(m_images.begin(), m_images.end(),
+                                      [&](const Image &i) { return i.base >= base && static_cast<uint64_t>(i.base) + i.size <= end; }),
+                       m_images.end());
         m_images.push_back(bound.image);
         return bound;
     }
