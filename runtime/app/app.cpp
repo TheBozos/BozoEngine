@@ -561,6 +561,7 @@ namespace bozo::app
 
     void reportFatal(const std::string &reason)
     {
+        flushLogLater(std::chrono::milliseconds(300));
         waitForPipes(std::chrono::milliseconds(300));
         const fs::path report = writeReport(reportHeader("Fatal error: " + reason + "\n") + reportTail());
         showMessage(displayName() + " stopped on an error:\n" + reason + "\n\nA report was written to:\n" +
@@ -736,6 +737,7 @@ namespace bozo::app
             g_record = *pointers->ExceptionRecord;
             g_context = *pointers->ContextRecord;
             g_crashedThread = GetCurrentThreadId();
+            tryFlushLogLater(std::chrono::milliseconds(300));
             waitForPipes(std::chrono::milliseconds(300));
             for (LPTHREAD_START_ROUTINE routine : {reportThread, messageThread})
             {

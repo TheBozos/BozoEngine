@@ -88,4 +88,13 @@ namespace bozo::app
         std::unique_lock<std::mutex> lock(log.mutex);
         log.written.wait_for(lock, limit, [&log] { return log.lines.empty() && !log.writing; });
     }
+
+    // flushLogLater for a crash handler: gives up at once when the queue's lock is taken (by the crashed thread, maybe).
+    inline void tryFlushLogLater(std::chrono::milliseconds limit)
+    {
+        detail::LaterLog &log = detail::laterLog();
+        std::unique_lock<std::mutex> lock(log.mutex, std::try_to_lock);
+        if (lock.owns_lock())
+            log.written.wait_for(lock, limit, [&log] { return log.lines.empty() && !log.writing; });
+    }
 }
