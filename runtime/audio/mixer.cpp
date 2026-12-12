@@ -26,9 +26,11 @@ namespace bozo::audio
             return std::clamp(value, -0x8000, 0x7FFF);
         }
 
+        // In 64 bits: a reverb sum (input + wall echo - previous, up to about three full-scale samples) times a gain
+        // passes 32 bits, and wrapping there flipped the sign (a click); the store then clamps to 16 bits.
         int32_t mul15(int32_t a, int32_t b)
         {
-            return (a * b) >> 15;
+            return static_cast<int32_t>((static_cast<int64_t>(a) * b) >> 15);
         }
 
         // One step of an envelope or a volume sweep, once per 48 kHz sample: rate = (shift << 2) | step, 0..127.

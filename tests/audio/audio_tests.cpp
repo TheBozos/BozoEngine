@@ -419,15 +419,16 @@ namespace
 
     void testReference()
     {
-        // The digests the fork's mixer (the reference's) gives for mixer_scenario.h.
+        // The digests the fork's mixer (the reference's) gives for mixer_scenario.h, except where a reverb product passed
+        // 32 bits (91 times in the scenario): the fork wrapped there (a sign flip, a click), the mixer now clamps.
         Mixer a;
         eq("free-running scenario: the reference's samples and voice status",
-           static_cast<long long>(bozo::audio::test::freeRun(a)), static_cast<long long>(0x27e0a39a032c3bc1ull));
+           static_cast<long long>(bozo::audio::test::freeRun(a)), static_cast<long long>(0xa1663b20b4463adaull));
         const Mixer::Stats stats = a.stats();
         eq("the scenario is not silent", stats.peak > 1000, 1);
         Mixer b;
         eq("clocked scenario: the reference's samples and voice status",
-           static_cast<long long>(bozo::audio::test::clockedRun(b)), static_cast<long long>(0x4eee5deb242f84e6ull));
+           static_cast<long long>(bozo::audio::test::clockedRun(b)), static_cast<long long>(0x270f0d00f70d92d7ull));
     }
 }
 
