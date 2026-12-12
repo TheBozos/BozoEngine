@@ -344,9 +344,9 @@ namespace bozo::libs
     {
         if (!heap.ready())
         {
-            // The reference's heap runs from SetupHeap's result to the end of RAM (nothing in TMB's runs reaches it).
             const uint32_t start = d_ ? d_->heapStart() : 0;
-            heap.reset(start, 0x2000000u);
+            const uint32_t end = d_ ? d_->heapEnd() : 0x2000000u;
+            heap.reset(start, end > start && end <= 0x2000000u ? end : 0x2000000u);
         }
         return heap;
     }

@@ -76,8 +76,11 @@ and three debug `printf`s (`%f` included). `printf` (and the SDK's `scePrintf`, 
 The reference's `malloc` and `free` keep no bookkeeping in guest memory (no record of either writes memory). Its
 policy, settled on every `malloc` of boot (1,936) and match1p (7,924):
 
-- the heap starts at SetupHeap's result (syscall 61: the end of the program aligned to 16, `0x751b20` in TMB) and runs
-  to the end of RAM;
+- the heap starts at SetupHeap's result (syscall 61: the end of the program aligned to 16, `0x751b20` in TMB) and ends
+  where EndOfHeap says (syscall 62): SetupHeap's start + size when it gave a size, else the bottom of the main thread's
+  stack (SetupThread's), as the console's kernel; the end of RAM only before any SetupThread. Up to the end of RAM, the
+  heap ran over the main thread's stack: a game that asks `malloc` for the largest block it can get (Soulcalibur III at
+  boot) was given part of its own stack (issue #260);
 - a request is rounded up to a multiple of 16 bytes (0 to 16); there is no header;
 - the block is the first free block large enough, by address, split at its start;
 - `free` gives the block back and merges it with free neighbours.

@@ -90,6 +90,12 @@ if(MINGW)
   target_link_options(bozo-libs-tests PRIVATE -static)
 endif()
 add_test(NAME libs COMMAND bozo-libs-tests)
+add_executable(bozo-game-heap-tests libs/game_heap_tests.cpp)
+target_link_libraries(bozo-game-heap-tests PRIVATE bozo_libs)
+if(MINGW)
+  target_link_options(bozo-game-heap-tests PRIVATE -static)
+endif()
+add_test(NAME game_heap COMMAND bozo-game-heap-tests)
 
 # Translation files (runtime/text) and the data a port lays over the disc (DiscImage::addData / replaceFile).
 add_executable(bozo-translation-tests text/translation_tests.cpp)

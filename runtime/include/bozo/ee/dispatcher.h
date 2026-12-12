@@ -120,6 +120,9 @@ namespace bozo::ee
         bool isKernelCall(uint32_t address) const { return kernelCalls_.count(address) != 0; }
         // The heap's start as SetupHeap (syscall 61) returned it (0 before): where the game's malloc starts.
         uint32_t heapStart() const { return heapStart_; }
+        // The heap's end, EndOfHeap's answer (syscall 62): SetupHeap's start + size when it gave a size; else the bottom
+        // of the main thread's stack (SetupThread's), as the console's kernel; the end of RAM before any SetupThread.
+        uint32_t heapEnd() const;
         // The console's OSD settings GetOsdConfigParam answers (kernel.md section 2): English, 4:3, configuration
         // version 2 (a zeroed second block) until the game or the port sets them.
         uint32_t osdConfig = 0x00014010u;

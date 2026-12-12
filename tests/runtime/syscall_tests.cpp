@@ -200,8 +200,10 @@ namespace
         r.sys(60, 0x123456, 0x180000, 0x4000);
         check(r.sys(61, 0x500001, 0xFFFFFFFFu) == 0x500010, "SetupHeap aligns its start");
         check(r.sys(62) == 0x180000, "a heap of negative size ends at the main stack");
+        check(r.d.heapEnd() == 0x180000, "heapEnd gives EndOfHeap's answer");
         r.sys(61, 0x500000, 0x1000);
         check(r.sys(62) == 0x501000, "a sized heap ends at its size");
+        check(r.d.heapEnd() == 0x501000, "heapEnd follows a sized heap");
 
         r.sys(75, 0x210000);
         check(r.peek(0x210000) == 0x00014010u, "GetOsdConfigParam: English, 4:3, version 2");
