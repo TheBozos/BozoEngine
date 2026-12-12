@@ -344,12 +344,9 @@ namespace bozo::libs
     {
         if (!heap.ready())
         {
-            // From SetupHeap's result to EndOfHeap's (the main thread's stack, as the console's kernel: up to the end of RAM
-            // the heap ran over the stack, and a game that asks malloc for all it can get was given part of its own stack).
-            // The end of RAM when nothing is known (no dispatcher, or an end below the start).
             const uint32_t start = d_ ? d_->heapStart() : 0;
             const uint32_t end = d_ ? d_->heapEnd() : 0x2000000u;
-            heap.reset(start, end > start ? end : 0x2000000u);
+            heap.reset(start, end > start && end <= 0x2000000u ? end : 0x2000000u);
         }
         return heap;
     }

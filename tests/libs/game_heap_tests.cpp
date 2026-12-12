@@ -69,6 +69,17 @@ namespace
         l.attach(d);
         eq("before SetupThread, the end of RAM", d.heapEnd(), 0x2000000);
     }
+
+    void endOfRamForAStackOutsideRam(uint32_t stack, uint32_t size, const char *what)
+    {
+        TestHost host;
+        bozo::ee::Dispatcher d(host);
+        d.boot(0x100000, 0x1FFF000);
+        d.kernel().threadSetup(stack, size, 0);
+        bozo::libs::Libraries l;
+        l.attach(d);
+        eq(what, l.gameHeap().totalFree(), 0x2000000);
+    }
 }
 
 int main()
@@ -76,6 +87,8 @@ int main()
     endsAtTheMainStack();
     endOfRamWithoutAKernel();
     endOfRamBeforeSetupThread();
+    endOfRamForAStackOutsideRam(0xFFFFFFFFu, 0, "a stack of -1 without a size, the end of RAM");
+    endOfRamForAStackOutsideRam(0x70003000u, 0x1000, "a stack in the scratchpad, the end of RAM");
     if (g_failures)
         return 1;
     std::printf("game heap: all tests passed\n");
