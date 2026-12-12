@@ -4,6 +4,7 @@
 // The port as a PC game (bozo/app/app.h), moved from the team's ps2_app.cpp (phase4-inventory.md section 2): the
 // identity now set at run time instead of by CMake definitions. It includes <windows.h>.
 #include "bozo/app/app.h"
+#include "bozo/app/log_later.h"
 #include "bozo/app/recomp_launcher.h"
 #include "bozo/render/texture_dump.h"
 
@@ -495,6 +496,7 @@ namespace bozo::app
 
     void flushLog()
     {
+        flushLogLater(std::chrono::milliseconds(1000));
         std::fflush(stdout);
         std::fflush(stderr);
         waitForPipes(std::chrono::milliseconds(1000));
@@ -559,6 +561,7 @@ namespace bozo::app
 
     void reportFatal(const std::string &reason)
     {
+        flushLogLater(std::chrono::milliseconds(300));
         waitForPipes(std::chrono::milliseconds(300));
         const fs::path report = writeReport(reportHeader("Fatal error: " + reason + "\n") + reportTail());
         showMessage(displayName() + " stopped on an error:\n" + reason + "\n\nA report was written to:\n" +
@@ -734,6 +737,7 @@ namespace bozo::app
             g_record = *pointers->ExceptionRecord;
             g_context = *pointers->ContextRecord;
             g_crashedThread = GetCurrentThreadId();
+            tryFlushLogLater(std::chrono::milliseconds(300));
             waitForPipes(std::chrono::milliseconds(300));
             for (LPTHREAD_START_ROUTINE routine : {reportThread, messageThread})
             {

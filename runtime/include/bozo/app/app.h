@@ -54,7 +54,7 @@ namespace bozo::app
     void startLogging();
     // The log file in use (empty if none).
     const std::filesystem::path &logPath();
-    // Writes out what is still in the pipes to the log (before the process exits).
+    // Writes out what is still queued (log_later.h) and in the pipes to the log (before the process exits).
     void flushLog();
 
     // Windows: an unhandled-exception filter writing <user folder>/crashes/crash-<time>.txt (exception, address and

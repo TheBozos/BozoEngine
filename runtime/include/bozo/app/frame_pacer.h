@@ -28,6 +28,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/frame_waits.h"
+#include "bozo/app/log_later.h"
 #include "bozo/app/precise_sleep.h"
 
 // Native frame pacing: a game that opts in runs its own loop on real time instead of on the PS2's vblanks. Its frame
@@ -349,7 +350,8 @@ private:
         char pc[96] = "";
         SystemSample::describe(m_system, system, pc, sizeof pc);
         m_system = system;
-        std::fprintf(stderr, "[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms%s%s%s\n",
+        // Queued (log_later.h): the game's thread never waits on the log for it.
+        logLater("[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms%s%s%s\n",
                      static_cast<unsigned long long>(m_workFrames), m_workSum / m_workFrames, (bin + 1u) / 4.0, m_workMax,
                      static_cast<unsigned long long>(m_workOver), cap ? 1000.0 / cap : 0.0, share, waited, pc);
         std::fill(std::begin(m_waitSum), std::end(m_waitSum), 0.0);
