@@ -723,7 +723,11 @@ namespace bozo
         out += std::format("// {} [0x{:x}, 0x{:x})\n", f.symbol.empty() ? "(no symbol)" : f.symbol, f.start, f.end);
         // Every function can be entered at any of its labels (`entry`, 0 for its start): its extra entries, and the
         // points where a stopped thread resumes (abi.md section 3; the dispatcher's resume table).
-        out += std::format("static void body_0x{:x}(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t entry)\n{{\n", f.start);
+        // ctx __restrict: the context is reached only through ctx while the function runs (the guest's memory, the
+        // runtime's buffers and the port's never overlap it; a call given ctx may still change it, and is assumed to).
+        // Without it the compiler read every register back from ctx after each guest store (a store through a
+        // uint8_t pointer may touch anything): with it, it keeps them in the host's registers in between.
+        out += std::format("static void body_0x{:x}(uint8_t *rdram, R5900Context *__restrict ctx, Runtime *rt, uint32_t entry)\n{{\n", f.start);
         out += std::format("    ctx->pc = entry ? entry : {};\n", hex(f.start));
         if (!selfReturns.empty() || !innerReturns.empty())
             out += "    bool recursed = false;\n";
