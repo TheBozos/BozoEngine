@@ -156,6 +156,7 @@ namespace bozo::host
 
     private:
         port::InstructionHandler instructionHandler_ = nullptr;
+        uint64_t dumpPending_ = 0; // BOZO_STATE_DUMP: the last frame written
         bool transfersAlwaysDone_ = false;
         std::vector<BozoFunctionEntry> vu0Programs_;
         // The port's VU0 programs by pair (VCALLMS targets in the 16 KB a micro memory can hold), found without a search:

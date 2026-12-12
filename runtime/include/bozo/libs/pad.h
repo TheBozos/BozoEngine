@@ -91,6 +91,8 @@ namespace bozo::libs
     struct PadState
     {
         PadInput *input = nullptr; // null: the pads in ports 1 and 2 connected and idle, no multitap slot used
+        // A measure (BOZO_LATENCY): when the game last read player 1's pad (steady clock, nanoseconds), 0: not yet.
+        int64_t lastReadNs = 0;
 
         struct Port
         {

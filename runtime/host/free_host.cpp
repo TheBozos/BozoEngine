@@ -17,6 +17,7 @@
 #include <fstream>
 #include <filesystem>
 #include <iterator>
+#include <map>
 
 namespace bozo::host
 {
@@ -715,6 +716,28 @@ namespace bozo::host
             frameSound(hash, count);
         }
         frameEndNs_.store(steadyNs(), std::memory_order_relaxed);
+        // BOZO_LATENCY=1 (a measure of reactivity): the time from the game's read of player 1's pad to the end of the frame
+        // it built from it, every 120 frames (the window's wait for the screen's refresh and the screen's own come after).
+        {
+            static const bool latency = [] {
+                const char *e = std::getenv("BOZO_LATENCY");
+                return e && *e && *e != '0';
+            }();
+            static double sum = 0.0, worst = 0.0;
+            static uint32_t counted = 0;
+            if (latency && libs_.pad.lastReadNs != 0)
+            {
+                const double ms = (frameEndNs_.load(std::memory_order_relaxed) - libs_.pad.lastReadNs) / 1e6;
+                if (ms >= 0.0 && ms < 1000.0)
+                    sum += ms, worst = std::max(worst, ms), ++counted;
+                if (counted >= 120u)
+                {
+                    std::fprintf(stderr, "[latency] pad read to frame done: mean %.2f ms, worst %.2f ms (120 frames)\n", sum / counted, worst);
+                    sum = worst = 0.0;
+                    counted = 0;
+                }
+            }
+        }
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
@@ -728,6 +751,42 @@ namespace bozo::host
             requestLoad(opt_.loadState);
             opt_.loadStateFrame = 0; // once (the loaded state may pass this frame again)
         }
+        // BOZO_STATE_BENCH=<n> (a measure for rollback netplay): every n frames, a save state made in memory only, on two
+        // frames in a row, its time and size written, and how much of it the second frame changed.
+        static const uint64_t benchEvery = [] {
+            const char *e = std::getenv("BOZO_STATE_BENCH");
+            return e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
+        }();
+        if (benchEvery >= 2u && stats_.frames % benchEvery <= 1u)
+            requestSave(":memory:");
+        // BOZO_STATE_HASH=<n> (the proof of determinism the rollback needs): every n frames, a hash of the guest's state
+        // (its memory and processors, the engine's own data left out), written: two runs with the same pad script and
+        // PS2X_DETERMINISTIC=1 must write the same hashes.
+        static const uint64_t hashEvery = [] {
+            const char *e = std::getenv("BOZO_STATE_HASH");
+            return e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
+        }();
+        if (hashEvery && stats_.frames % hashEvery == 0u)
+            requestSave(":hash:");
+        // BOZO_STATE_DUMP=<frame>[,<frame>...] (where two runs part, once BOZO_STATE_HASH has shown the frame): the guest's
+        // state as BOZO_STATE_HASH hashes it, written raw to state_<frame>.bin in the current folder, to be compared byte by
+        // byte. A frame whose state cannot be saved (a film playing) is tried again at the next frames.
+        static std::vector<uint64_t> dumpAt = [] {
+            std::vector<uint64_t> at;
+            if (const char *e = std::getenv("BOZO_STATE_DUMP"))
+                for (const char *p = e; *p;)
+                {
+                    char *end = nullptr;
+                    const uint64_t f = std::strtoull(p, &end, 10);
+                    if (end == p)
+                        break;
+                    at.push_back(f);
+                    p = *end == ',' ? end + 1 : end;
+                }
+            return at;
+        }();
+        if (!dumpAt.empty() && std::ranges::any_of(dumpAt, [&](uint64_t f) { return stats_.frames >= f && dumpPending_ < f; }))
+            requestSave(":dump:");
         if (onFrame)
             onFrame(frame, ctx);
         if (opt_.frames && stats_.frames >= opt_.frames)
@@ -740,6 +799,68 @@ namespace bozo::host
             endReason_ = "stopped";
             throw ee::EndRun{};
         }
+    }
+}
+
+
+namespace
+{
+    // BOZO_STATE_REFERENCE=<file> (the determinism test on another PC): the "state <frame> <hash>" lines of a reference run
+    // (another PC's, the same match); each BOZO_STATE_HASH of this run compared with it, and at the end one line:
+    // "[state] reference: OK ..." or where it parted.
+    struct StateReference
+    {
+        std::map<uint64_t, uint64_t> expected;
+        size_t compared = 0, same = 0;
+        uint64_t firstDifference = 0;
+        bool any = false;
+        StateReference()
+        {
+            const char *path = std::getenv("BOZO_STATE_REFERENCE");
+            if (!path || !*path)
+                return;
+            std::ifstream in(path);
+            std::string line;
+            while (std::getline(in, line))
+            {
+                char tag[16] = {}, value[32] = {};
+                unsigned long long f = 0;
+                if (std::sscanf(line.c_str(), "%15s %llu %31s", tag, &f, value) == 3 && std::strcmp(tag, "state") == 0)
+                    expected[f] = std::strtoull(value, nullptr, 16);
+            }
+            any = !expected.empty();
+            std::fprintf(stderr, "[state] reference: %zu checkpoints read from %s\n", expected.size(), path);
+        }
+        void check(uint64_t frame, uint64_t hash)
+        {
+            const auto it = expected.find(frame);
+            if (it == expected.end())
+                return;
+            ++compared;
+            if (it->second == hash)
+                ++same;
+            else if (firstDifference == 0)
+                firstDifference = frame;
+        }
+        ~StateReference()
+        {
+            if (!any)
+                return;
+            if (firstDifference)
+                std::fprintf(stderr, "[state] reference: DIFFERENT from frame %llu (identical before; %zu of %zu checkpoints compared)\n",
+                             static_cast<unsigned long long>(firstDifference), compared, expected.size());
+            else if (compared < expected.size())
+                std::fprintf(stderr, "[state] reference: INCOMPLETE (%zu of %zu checkpoints identical, the run stopped before the rest)\n",
+                             same, expected.size());
+            else
+                std::fprintf(stderr, "[state] reference: OK (%zu of %zu checkpoints identical, up to frame %llu)\n", same,
+                             expected.size(), static_cast<unsigned long long>(expected.rbegin()->first));
+        }
+    };
+    StateReference &stateReference()
+    {
+        static StateReference reference;
+        return reference;
     }
 }
 
@@ -860,6 +981,60 @@ namespace bozo::host
                     throw ee::EndRun{};
                 }
             }
+        }
+        if (save == ":dump:")
+        {
+            if (!unsaveable().empty())
+                return; // asked again at the next frame
+            state::Archive a;
+            d_->serialize(a);
+            const std::string name = std::format("state_{}.bin", stats_.frames);
+            if (std::FILE *f = std::fopen(name.c_str(), "wb"))
+            {
+                std::fwrite(a.data().data(), 1, a.data().size(), f);
+                std::fclose(f);
+            }
+            std::fprintf(stderr, "[state] dump frame %llu: %s (%zu bytes)\n", static_cast<unsigned long long>(stats_.frames), name.c_str(),
+                         a.data().size());
+            dumpPending_ = stats_.frames; // the listed frames up to this one are done
+            return;
+        }
+        if (save == ":hash:")
+        {
+            if (!unsaveable().empty())
+                return;
+            state::Archive a;
+            d_->serialize(a);
+            const uint64_t h = hash::xxh64(a.data().data(), a.data().size(), 0);
+            std::fprintf(stderr, "[state] hash frame %llu guest %016llx (%zu bytes)\n", static_cast<unsigned long long>(stats_.frames),
+                         static_cast<unsigned long long>(h), a.data().size());
+            stateReference().check(stats_.frames, h);
+            return;
+        }
+        if (save == ":memory:")
+        {
+            if (!unsaveable().empty())
+                return;
+            static std::vector<uint8_t> previous;
+            static uint64_t previousFrame = ~0ull;
+            const auto start = std::chrono::steady_clock::now();
+            state::Archive a;
+            serializeAll(a);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            const std::vector<uint8_t> &now = a.data();
+            std::string changed = "-";
+            if (previousFrame + 1u == stats_.frames && previous.size() == now.size())
+            {
+                size_t pages = 0;
+                for (size_t at = 0; at < now.size(); at += 4096u)
+                    pages += std::memcmp(&now[at], &previous[at], std::min<size_t>(4096u, now.size() - at)) != 0 ? 1u : 0u;
+                changed = std::format("{} pages of 4 KB ({:.2f} MB) of {}", pages, pages * 4096.0 / 1048576.0, (now.size() + 4095u) / 4096u);
+            }
+            std::fprintf(stderr, "[state] bench: frame %llu, saved in memory in %.2f ms, %.2f MB; changed since the frame before: %s\n",
+                         static_cast<unsigned long long>(stats_.frames), ms, now.size() / 1048576.0, changed.c_str());
+            previous = now;
+            previousFrame = stats_.frames;
+            return;
         }
         if (!save.empty())
         {
