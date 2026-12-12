@@ -114,6 +114,87 @@ namespace bozo::libs
             out.pressure[static_cast<size_t>(i)] = (out.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
     }
 
+    // ---- RecordInput ---------------------------------------------------------------------------------------------
+
+    bool RecordInput::open(const std::string &path, std::string &error)
+    {
+        close();
+        file_ = std::fopen(path.c_str(), "wb");
+        if (!file_)
+            error = "cannot write the pad record " + path;
+        held_ = 0, last_ = 0, any_ = false, sampled_ = false;
+        return file_ != nullptr;
+    }
+
+    void RecordInput::read(uint32_t frame, int player, PadInputState &out)
+    {
+        if (!file_)
+        {
+            inner_->read(frame, player, out);
+            return;
+        }
+        if (player != 0)
+        {
+            out = PadInputState{};
+            return;
+        }
+        if (frame == last_ && sampled_)
+        {
+            out = latched_;
+            return;
+        }
+        PadInputState device;
+        inner_->read(frame, player, device);
+        // What ScriptInput gives for these buttons.
+        ScriptInput none;
+        none.read(frame, 0, latched_);
+        latched_.buttons = device.buttons;
+        if (device.buttons & kPadLeft)
+            latched_.lx = 0x00;
+        if (device.buttons & kPadRight)
+            latched_.lx = 0xFF;
+        if (device.buttons & kPadUp)
+            latched_.ly = 0x00;
+        if (device.buttons & kPadDown)
+            latched_.ly = 0xFF;
+        for (int i = 0; i < 12; ++i)
+            latched_.pressure[static_cast<size_t>(i)] = (device.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
+        sampled_ = true;
+        last_ = frame;
+        out = latched_;
+        for (int bit = 0; bit < 16; ++bit)
+        {
+            const uint16_t mask = static_cast<uint16_t>(1u << bit);
+            if ((device.buttons & mask) && !(held_ & mask))
+                since_[bit] = frame;
+            else if (!(device.buttons & mask) && (held_ & mask))
+                write(bit, frame);
+        }
+        held_ = device.buttons;
+    }
+
+    void RecordInput::write(int bit, uint32_t until)
+    {
+        static const char *const names[16] = {"SELECT", "L3",  "R3", "START", "UP", "RIGHT", "DOWN",   "LEFT",
+                                              "L2",     "R2",  "L1", "R1",    "TRIANGLE", "CIRCLE", "CROSS", "SQUARE"};
+        const uint32_t frames = until > since_[bit] ? until - since_[bit] : 1u;
+        std::fprintf(file_, "%s%u:%s/%u", any_ ? "," : "", since_[bit], names[bit], frames);
+        std::fflush(file_);
+        any_ = true;
+    }
+
+    void RecordInput::close()
+    {
+        if (!file_)
+            return;
+        for (int bit = 0; bit < 16; ++bit)
+            if (held_ & (1u << bit))
+                write(bit, last_ + 1u);
+        std::fprintf(file_, "\n");
+        std::fclose(file_);
+        file_ = nullptr;
+    }
+
     void LiveScriptInput::read(uint32_t frame, int player, PadInputState &out)
     {
         if (frame != lastFrame_)

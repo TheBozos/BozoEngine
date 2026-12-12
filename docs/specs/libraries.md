@@ -272,6 +272,12 @@ frame-keyed scripts (`harness.md` section 1, `reference/tmb/scripts/*_frames.txt
 held for the reads made at game frames [frame, frame + frames), player 1 unless given; players 2-4 have a controller
 only with a script, as the reference's `PS2X_PAD2_SCRIPT`..`PS2X_PAD4_SCRIPT` in `det4p.env`; the D-pad also pushes the left stick to its end, and the stick-only names `LUP` `LDOWN` `LLEFT` `LRIGHT` / `RUP` `RDOWN` `RLEFT` `RRIGHT` push one stick with no button bit or pressure, winning on their axis). The PC's devices
 (`bozo/app/device_pad.h`, milestone M2) implement it in a window: keyboard, mouse and gamepads through `input.ini`.
+`RecordInput` goes the other way: put in front of the devices' input, it writes player 1's presses as such a script
+(each press from the frame the game first read it down to the frame it read it up), and while it records it gives the
+game exactly what `ScriptInput` will give it from that script (player 1's buttons latched at the frame's first read,
+the sticks centred but for the D-pad's push, full pressure, no other player): the record replays frame for frame. The
+D-pad and the buttons only; a port opens it behind an option of its own (`RecordInput record(&device);
+record.open(path, error); pad.input = &record;`).
 `rumble(player, small, large)` receives the motors the game sets: `scePadSetActDirect`'s six bytes through
 `scePadSetActAlign`'s alignment (byte i drives the small motor, on when non-zero, if its alignment is 0; the large one,
 0-255, if 1; none if 0xff).

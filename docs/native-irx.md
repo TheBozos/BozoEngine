@@ -220,6 +220,7 @@ not a full console scheduler/timing model. Work-limit errors include the actual 
 - Native ISO9660 lookup handles directory paths, filename versions and sector-crossing reads. Reentrant libc allocation shares the normal heap.
 - `FreeOptions::framePeriodCycles` lets a native frame boundary advance logical SDK time without running a console frame loop; its zero default preserves existing ports.
 - `LiveScriptInput` hot-reloads a port-owned text file. Each changed valid script starts at its observation frame; incomplete invalid writes keep the previous valid script.
+- `RecordInput` writes player 1's presses, as the game reads them, to a pad script that `ScriptInput` replays frame for frame (the game is given the script's view while recording: latched once a frame, centred sticks, full pressure). A port opens it behind its own option (`docs/specs/libraries.md` section 6).
 - `BOZO_REQUIRE_FFMPEG=ON` makes absence of native movie decoding a configuration error. It does not change replay tools' default configuration.
 
 ## Native render targets

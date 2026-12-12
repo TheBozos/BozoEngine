@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <string>
 #include <vector>
@@ -86,6 +87,35 @@ namespace bozo::libs
         std::string path_,lastText_;
         ScriptInput script_;
         uint32_t lastFrame_=UINT32_MAX,origin_=0;
+    };
+
+    // Player 1's buttons written as a ScriptInput script while a person plays (a run to replay: a test, a bug report):
+    // each press from the frame the game first read it down to the frame it read it up, "frame:BUTTON/frames" entries
+    // (flushed as each press ends, the presses still held written at close). While it records, the game is given
+    // exactly what the script will give it again: player 1's buttons sampled once a frame (at the frame's first read:
+    // a press the device brought between two reads of a frame would be seen by the later ones only), the sticks
+    // centred but for the D-pad's push, full pressure, no other player. The D-pad and the buttons only, not the sticks.
+    class RecordInput final : public PadInput
+    {
+    public:
+        explicit RecordInput(PadInput *inner) : inner_(inner) {}
+        ~RecordInput() override { close(); }
+        // Starts writing to `path`; false with `error` when the file cannot be made (the input then passes through).
+        bool open(const std::string &path, std::string &error);
+        bool recording() const { return file_ != nullptr; }
+        void read(uint32_t frame, int player, PadInputState &out) override;
+        void rumble(int player, bool small, uint8_t large) override { inner_->rumble(player, small, large); }
+        void close();
+
+    private:
+        void write(int bit, uint32_t until);
+        PadInput *inner_;
+        std::FILE *file_ = nullptr;
+        uint16_t held_ = 0;
+        uint32_t since_[16] = {};
+        uint32_t last_ = 0;
+        bool any_ = false, sampled_ = false;
+        PadInputState latched_{};
     };
 
     struct PadState

@@ -429,6 +429,44 @@ void scriptSticks() {
     input.read(10,0,s);eq("released sticks centre",s.ly,0x80);
     bozo::libs::ScriptInput bad;eq("unknown names still refused",bad.load(0,"0:LSIDE/2",error),false);
 }
+// RecordInput: a person's presses (here a script standing for the device) written as a script; the record replayed
+// gives the game the same reads, frame for frame, as it had while recording.
+void recordInput() {
+    const auto path=std::filesystem::temp_directory_path()/
+        ("bozo-pad-record-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    bozo::libs::ScriptInput device;std::string error;
+    eq("device script parses",device.load(0,"3:CROSS/4,5:LEFT/6,20:START/2,30:SQUARE/50",error),true);
+    std::vector<bozo::libs::PadInputState> given;
+    {
+        bozo::libs::RecordInput record(&device);
+        eq("record opens",record.open(path.string(),error),true);
+        for (uint32_t frame=0;frame<40;++frame)
+            for (int read=0;read<2;++read) {
+                bozo::libs::PadInputState s;record.read(frame,0,s);
+                if (read==0) given.push_back(s);
+                bozo::libs::PadInputState other;record.read(frame,1,other);
+                eq("no other player while recording",other.buttons,0);
+            }
+    }
+    std::string text;
+    {
+        // Closed before the file is removed (Windows refuses to remove an open file).
+        std::ifstream in(path,std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in),{});
+    }
+    bozo::libs::ScriptInput replay;
+    eq("the record is a script",replay.load(0,text,error),true);
+    bool same=true;
+    for (uint32_t frame=0;frame<40;++frame) {
+        bozo::libs::PadInputState s;replay.read(frame,0,s);
+        const bozo::libs::PadInputState &g=given[frame];
+        same=same&&s.buttons==g.buttons&&s.lx==g.lx&&s.ly==g.ly&&s.rx==g.rx&&s.ry==g.ry&&s.pressure==g.pressure;
+    }
+    eq("the replay gives the recorded reads",same,true);
+    eq("a press held at close kept to the last frame",text.find("30:SQUARE/10")!=std::string::npos,true);
+    std::error_code removed;
+    std::filesystem::remove(path,removed);
+}
 void liveScriptInput() {
     const auto path=std::filesystem::temp_directory_path()/
         ("bozo-live-pad-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -999,6 +1037,7 @@ int main()
     nativeDualLayerIso();
     nativeCardDirectories();
     liveScriptInput();
+    recordInput();
     scriptSticks();
     linearPssDemux();
     sifGetOtherData();
