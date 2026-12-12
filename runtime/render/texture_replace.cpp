@@ -398,17 +398,37 @@ namespace bozo::render
         return m_state->generation;
     }
 
+    namespace
+    {
+        std::mutex g_derivedMutex;
+        TextureReplacements::Derived g_derived;
+    }
+
+    void TextureReplacements::setDerived(Derived derived)
+    {
+        std::lock_guard<std::mutex> lock(g_derivedMutex);
+        g_derived = std::move(derived);
+    }
+
     std::shared_ptr<const Texture> TextureReplacements::find(const std::shared_ptr<const Texture> &source, bool &loading)
     {
         loading = false;
         State &s = *m_state;
-        std::lock_guard<std::mutex> lock(s.mutex);
+        std::unique_lock<std::mutex> lock(s.mutex);
         if (s.files.empty() || !source || !source->asset || source->width == 0u)
             return nullptr;
         const uint64_t identity = s.identityOf(source);
         const auto file = s.files.find(identity);
         if (file == s.files.end())
-            return nullptr;
+        {
+            lock.unlock();
+            Derived derived;
+            {
+                std::lock_guard<std::mutex> hold(g_derivedMutex);
+                derived = g_derived;
+            }
+            return derived ? derived(source, loading) : nullptr;
+        }
         const auto found = s.entries.find(identity);
         if (found != s.entries.end())
         {
