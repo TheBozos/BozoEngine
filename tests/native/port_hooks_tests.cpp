@@ -79,6 +79,17 @@ int main()
         registry.vu0Program(0x80, programB);
         expect(registry.vu0Programs().size() == 2, "one program per entry");
 
+        registry.registerRoutine(0x100100, programA);
+        registry.registerFunction(0x100104, programB);
+        expect(registry.find(0x100100) == programA, "a routine is an override");
+        expect(registry.isRoutine(0x100100), "registerRoutine marks it");
+        expect(!registry.isRoutine(0x100104), "registerFunction does not");
+        registry.registerFunction(0x100100, programB);
+        expect(registry.find(0x100100) == programB && !registry.isRoutine(0x100100),
+               "a later registerFunction makes it an ordinary override");
+        registry.registerRoutine(0x100104, programA);
+        expect(registry.isRoutine(0x100104) && registry.functions().size() == 2, "and back, one entry per address");
+
         bozo::host::FreeHost host(options);
         bozo::ee::Dispatcher d(host);
         std::string error;

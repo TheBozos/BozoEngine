@@ -46,6 +46,12 @@ namespace bozo::port
         void registerFunction(uint32_t address, Function fn);
         const std::vector<BozoFunctionEntry> &functions() const { return functions_; }
         Function find(uint32_t address) const;
+        // An override that stands for the game's own code at that address (a decompiled routine): its calls take no
+        // more of the host's time than the recompiled function's would. The host's per-call work (the watchdog, and
+        // with it the libraries advanced while no frame ends) is left out, so binding one leaves a run's timing as it
+        // was. A later registerFunction at the address makes it an ordinary override again.
+        void registerRoutine(uint32_t address, Function fn);
+        bool isRoutine(uint32_t address) const;
         // Native instruction replacements run inline, including in delay slots. They must not block or change pc/ra.
         void nativeGraphics(InstructionHandler handler) { instructionHandler_ = handler; }
         InstructionHandler instructionHandler() const { return instructionHandler_; }
@@ -70,6 +76,7 @@ namespace bozo::port
 
     private:
         std::vector<BozoFunctionEntry> functions_; // in registration order; a later one for an address replaces it
+        std::vector<uint32_t> routines_;           // the addresses of registerRoutine's overrides
         std::vector<BozoFunctionEntry> vu0Programs_;
         uint8_t *vu0Code_ = nullptr;
         InstructionHandler instructionHandler_ = nullptr;
