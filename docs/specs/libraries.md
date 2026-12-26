@@ -480,6 +480,8 @@ size; it applies to the first layer's volume. Nothing of it is written to the im
 lays the same data each time it starts, before the game reads it. Dark Cloud lays its Spanish message files and a new
 `DATA.HD2` this way (DC_Recomp `docs/TRANSLATIONS.md`). Translation files themselves are read by `bozo/text/
 translation.h` (the format is in its header). The `translation` suite checks both on a generated image.
+`DiscImage::addImage` lays another image (another region's disc, for its voices) the same way, read from its file on
+demand instead of being kept in memory.
 
 ### 8.1 What each call answers (settled on the records)
 

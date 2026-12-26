@@ -91,6 +91,21 @@ namespace
                                                lbn == 24 && bytes == 1);
         check("overlay: an empty file has a sector", disc.replaceFile("DIR/EMPTY", {}) && disc.findFile("DIR/EMPTY", lbn, bytes) &&
                                                          lbn == 25 && bytes == 0 && disc.overlaySectors() == 5);
+
+        // Another image after them, read from its file: three sectors of 1, 2, 3 and a part of a fourth (not a sector).
+        const fs::path other = folder / "other.bin";
+        std::vector<uint8_t> o(3 * 2048 + 100);
+        for (size_t i = 0; i < o.size(); ++i)
+            o[i] = uint8_t(i / 2048 + 1);
+        std::ofstream(other, std::ios::binary).write(reinterpret_cast<const char *>(o.data()), std::streamsize(o.size()));
+        check("overlay: addImage", disc.addImage(other.string()) == 26 && disc.overlaySectors() == 8 && disc.sectors() == 21);
+        check("overlay: addImage of no file", disc.addImage((folder / "none.bin").string()) == 0 && disc.overlaySectors() == 8);
+        check("overlay: data after an image", disc.addData({9}) == 29);
+        std::vector<uint8_t> all(7 * 2048, 0xFF);
+        check("overlay: a read across data, image, data and the end", disc.read(24, 7, all.data()));
+        check("overlay: each in its place", all[0] == 'x' && all[2048] == 0 && all[2 * 2048] == 1 && all[4 * 2048 + 2047] == 3 &&
+                                                all[5 * 2048] == 9 && all[6 * 2048] == 0);
+        check("overlay: inside the image", disc.read(27, 1, sector.data()) && sector[0] == 2 && sector[2047] == 2);
     }
 
     void translationFiles(const fs::path &folder)

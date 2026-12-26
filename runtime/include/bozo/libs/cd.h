@@ -31,7 +31,10 @@ namespace bozo::libs
     class DiscImage
     {
     public:
+        DiscImage() = default;
         ~DiscImage();
+        DiscImage(const DiscImage &) = delete; // it owns its files
+        DiscImage &operator=(const DiscImage &) = delete;
         bool open(const std::string &path, std::string &error);
         bool isOpen() const { return f_ != nullptr; }
         const std::string &path() const { return path_; }
@@ -53,13 +56,20 @@ namespace bozo::libs
         // disc's. Nothing of it is in save states: a port lays the same data again when it starts.
         uint32_t addData(const std::vector<uint8_t> &bytes);
         bool replaceFile(const std::string &path, const std::vector<uint8_t> &bytes);
-        uint32_t overlaySectors() const { return static_cast<uint32_t>(overlay_.size() / kSectorBytes); }
+        // Another image's sectors laid over the disc the same way (another region's disc, for its voices), read from
+        // that file when they are asked for instead of being kept in memory: answers the first sector (0 when the
+        // image is not open or the file cannot be read). The file stays open as long as this image.
+        uint32_t addImage(const std::string &path);
+        uint32_t overlaySectors() const { return overlaySectors_; }
 
     private:
         std::FILE *f_ = nullptr;
         std::string path_;
         uint32_t sectors_ = 0;
-        std::vector<uint8_t> overlay_; // whole sectors, the first at sectors_
+        // What is laid over the disc, in sector order from sectors_: bytes kept here, or another image's file.
+        struct Laid { uint32_t first = 0, count = 0; std::vector<uint8_t> bytes; std::FILE *file = nullptr; };
+        std::vector<Laid> laid_;
+        uint32_t overlaySectors_ = 0;
         std::map<std::string, std::pair<uint32_t, uint32_t>> replaced_; // normal path: (first sector, bytes)
     };
 

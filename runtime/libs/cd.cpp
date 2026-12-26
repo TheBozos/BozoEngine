@@ -53,10 +53,24 @@ namespace bozo::libs
         }
     }
 
+    static uint64_t fileBytes(std::FILE *file)
+    {
+#ifdef _WIN32
+        _fseeki64(file, 0, SEEK_END);
+        return static_cast<uint64_t>(_ftelli64(file));
+#else
+        fseeko(file, 0, SEEK_END);
+        return static_cast<uint64_t>(ftello(file));
+#endif
+    }
+
     DiscImage::~DiscImage()
     {
         if (f_)
             std::fclose(f_);
+        for (const Laid &laid : laid_)
+            if (laid.file)
+                std::fclose(laid.file);
     }
 
     bool DiscImage::open(const std::string &path, std::string &error)
@@ -70,15 +84,7 @@ namespace bozo::libs
             return false;
         }
         path_ = path;
-        uint64_t size = 0;
-#ifdef _WIN32
-        _fseeki64(f_, 0, SEEK_END);
-        size = static_cast<uint64_t>(_ftelli64(f_));
-#else
-        fseeko(f_, 0, SEEK_END);
-        size = static_cast<uint64_t>(ftello(f_));
-#endif
-        sectors_ = static_cast<uint32_t>(size / kSectorBytes);
+        sectors_ = static_cast<uint32_t>(fileBytes(f_) / kSectorBytes);
         // An ISO 9660 image has its primary volume descriptor at sector 16 ("\1CD001").
         uint8_t pvd[kSectorBytes];
         if (!read(16, 1, pvd) || pvd[0] != 1 || std::string(reinterpret_cast<char *>(pvd + 1), 5) != "CD001")
@@ -102,12 +108,28 @@ namespace bozo::libs
             if (!seek(f_, static_cast<uint64_t>(lbn) * kSectorBytes) || std::fread(out, kSectorBytes, n, f_) != n)
                 return false;
         }
-        // The overlay's sectors (addData), after the image's.
-        const uint64_t first = std::max<uint64_t>(lbn, sectors_), end = uint64_t(lbn) + count;
-        const uint64_t last = std::min<uint64_t>(end, uint64_t(sectors_) + overlaySectors());
-        if (first < last)
-            std::memcpy(out + (first - lbn) * kSectorBytes, overlay_.data() + (first - sectors_) * kSectorBytes,
-                        static_cast<size_t>(last - first) * kSectorBytes);
+        // What is laid over the disc (addData, addImage), after the image's sectors.
+        const uint64_t end = uint64_t(lbn) + count;
+        if (end <= sectors_)
+            return true;
+        auto laid = std::upper_bound(laid_.begin(), laid_.end(), lbn,
+                                     [](uint32_t sector, const Laid &l) { return sector < l.first; });
+        if (laid != laid_.begin())
+            --laid;
+        for (; laid != laid_.end() && laid->first < end; ++laid)
+        {
+            const uint64_t first = std::max<uint64_t>(lbn, laid->first);
+            const uint64_t last = std::min<uint64_t>(end, uint64_t(laid->first) + laid->count);
+            if (first >= last)
+                continue;
+            uint8_t *to = out + (first - lbn) * kSectorBytes;
+            const uint64_t from = (first - laid->first) * kSectorBytes;
+            const size_t n = static_cast<size_t>(last - first);
+            if (!laid->file)
+                std::memcpy(to, laid->bytes.data() + from, n * kSectorBytes);
+            else if (!seek(laid->file, from) || std::fread(to, kSectorBytes, n, laid->file) != n)
+                return false;
+        }
         return true;
     }
 
@@ -116,11 +138,38 @@ namespace bozo::libs
         if (!f_)
             return 0;
         const uint32_t sector = sectors_ + overlaySectors();
-        overlay_.insert(overlay_.end(), bytes.begin(), bytes.end());
-        overlay_.resize((overlay_.size() + kSectorBytes - 1) / kSectorBytes * kSectorBytes, 0);
-        if (bytes.empty())
-            overlay_.resize(overlay_.size() + kSectorBytes, 0); // a sector of its own all the same
+        Laid laid;
+        laid.first = sector;
+        // Whole sectors, and a sector of its own even for no bytes.
+        laid.count = static_cast<uint32_t>(std::max<size_t>(1, (bytes.size() + kSectorBytes - 1) / kSectorBytes));
+        laid.bytes.reserve(static_cast<size_t>(laid.count) * kSectorBytes);
+        laid.bytes = bytes;
+        laid.bytes.resize(static_cast<size_t>(laid.count) * kSectorBytes, 0);
+        overlaySectors_ += laid.count;
+        laid_.push_back(std::move(laid));
         return sector;
+    }
+
+    uint32_t DiscImage::addImage(const std::string &path)
+    {
+        if (!f_)
+            return 0;
+        std::FILE *file = std::fopen(path.c_str(), "rb");
+        if (!file)
+            return 0;
+        const uint64_t count = fileBytes(file) / kSectorBytes;
+        if (count == 0 || uint64_t(sectors_) + overlaySectors_ + count > UINT32_MAX)
+        {
+            std::fclose(file);
+            return 0;
+        }
+        Laid laid;
+        laid.first = sectors_ + overlaySectors_;
+        laid.count = static_cast<uint32_t>(count);
+        laid.file = file;
+        overlaySectors_ += laid.count;
+        laid_.push_back(std::move(laid));
+        return laid_.back().first;
     }
 
     bool DiscImage::replaceFile(const std::string &path, const std::vector<uint8_t> &bytes)
