@@ -309,6 +309,8 @@ namespace bozo::host
                 if (port::Function fn = registry->find(a))
                 {
                     portAt_[a] = fn;
+                    if (registry->isRoutine(a))
+                        routineAt_.insert(a);
                     d.bindLibrary(a);
                     continue;
                 }
@@ -426,7 +428,9 @@ namespace bozo::host
 
     void FreeHost::libraryCall(ee::Dispatcher &, R5900Context *ctx, uint32_t target)
     {
-        watchdog(ctx);
+        // A decompiled routine stands for the game's own code: the recompiled function's call has no watchdog.
+        if (!routineAt_.contains(target))
+            watchdog(ctx);
         d_->runtime().tailCall = false;
         if (auto p = portAt_.find(target); p != portAt_.end())
         {

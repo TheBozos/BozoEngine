@@ -16,8 +16,23 @@ namespace bozo::port
         const Port *g_port = nullptr;
     }
 
+    void Registry::registerRoutine(uint32_t address, Function fn)
+    {
+        registerFunction(address, fn);
+        routines_.push_back(address);
+    }
+
+    bool Registry::isRoutine(uint32_t address) const
+    {
+        for (uint32_t a : routines_)
+            if (a == address)
+                return true;
+        return false;
+    }
+
     void Registry::registerFunction(uint32_t address, Function fn)
     {
+        std::erase(routines_, address);
         for (BozoFunctionEntry &e : functions_)
             if (e.address == address)
             {

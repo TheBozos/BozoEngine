@@ -257,6 +257,7 @@ namespace bozo::host
         libs::Libraries libs_;
         // Looked up at every out-call (a few thousand a frame in a match): hashed.
         std::unordered_map<uint32_t, port::Function> portAt_;
+        std::unordered_set<uint32_t> routineAt_; // port::Registry::registerRoutine's: no watchdog on their calls
         std::unordered_map<uint32_t, const libs::Function *> nativeAt_;
         std::unordered_set<uint32_t> flushCacheAt_; // the kernel's FlushCache entries (kernelCallEnd)
         bool flushCacheSyscall_ = false;            // the syscall being answered is FlushCache's
