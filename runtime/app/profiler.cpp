@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -36,9 +38,11 @@
 #include <csignal>
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <link.h>
 #include <pthread.h>
 #include <sched.h>
+#include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
 #define BOZO_PROFILER_LINUX 1
@@ -60,6 +64,7 @@ namespace bozo::app::profiler
             DWORD id = 0;
 #elif BOZO_PROFILER_LINUX
             pthread_t thread{};
+            pid_t tid = 0; // its /proc/self/task entry
 #endif
             std::vector<uint64_t> pcs; // reserved at start: the sampler never grows it
         };
@@ -70,19 +75,67 @@ namespace bozo::app::profiler
         std::thread g_sampler;
         Clock::time_point g_started{}, g_stopped{};
 
+        // A sample taken while its thread waited in the kernel: the instruction pointer (bits 0-47) with the system
+        // call's number (bits 48-62) and this flag. Named by the call ("futex"), not by the library's unexported code.
+        constexpr uint64_t kInKernel = uint64_t(1) << 63;
+        constexpr uint64_t kPcBits = (uint64_t(1) << 48) - 1;
+        constexpr uint64_t kUnknownCall = 0x7FFF; // a call the registers no longer say
+
 #if BOZO_PROFILER_LINUX
-        // The SIGPROF handler's answer: the interrupted instruction pointer, then the flag the sampler waits for.
+        // The SIGPROF handler's answer: the interrupted instruction pointer (kInKernel and the call's number when it
+        // is a system call instruction), then the flag the sampler waits for. Only the thread asked answers: a late
+        // signal to a thread the sampler gave up on leaves the next thread's sample alone.
         std::atomic<uint64_t> g_signalPc{0};
         std::atomic<bool> g_signalDone{false};
+        std::atomic<pthread_t> g_signalTarget{};
 
         void onSignal(int, siginfo_t *, void *context)
         {
+            if (!pthread_equal(pthread_self(), g_signalTarget.load(std::memory_order_acquire)))
+                return;
             const auto *uc = static_cast<const ucontext_t *>(context);
+            // A blocking system call the signal interrupted is either wound back to its instruction, its number in the
+            // register again, to be restarted after the handler (an untimed wait: the pc is at the instruction), or
+            // ended with EINTR (a timed wait, a sleep: the pc just after it, the C library waits again). x86-64's
+            // number is then gone from rax (the result): kUnknownCall, which the sampler asks /proc for.
+            bool inKernel = false;
+            uint64_t call = kUnknownCall;
 #if defined(__x86_64__)
-            g_signalPc.store(static_cast<uint64_t>(uc->uc_mcontext.gregs[REG_RIP]), std::memory_order_relaxed);
+            uint64_t pc = static_cast<uint64_t>(uc->uc_mcontext.gregs[REG_RIP]);
+            const uint64_t rax = static_cast<uint64_t>(uc->uc_mcontext.gregs[REG_RAX]);
+            constexpr uint16_t kSyscall = 0x050F; // 0F 05, read little-endian
+            constexpr uint64_t kSize = 2;
 #else
-            g_signalPc.store(static_cast<uint64_t>(uc->uc_mcontext.pc), std::memory_order_relaxed);
+            uint64_t pc = static_cast<uint64_t>(uc->uc_mcontext.pc);
+            const uint64_t rax = static_cast<uint64_t>(uc->uc_mcontext.regs[0]); // the result
+            constexpr uint32_t kSyscall = 0xD4000001u;                         // svc #0
+            constexpr uint64_t kSize = 4;
 #endif
+            const auto instructionAt = [](uint64_t at) {
+                std::remove_const_t<decltype(kSyscall)> code;
+                std::memcpy(&code, reinterpret_cast<const void *>(at), sizeof code);
+                return code;
+            };
+            // (An instruction that would run into the next page is not read: that page may not be mapped.)
+            if ((pc & 0xFFF) <= 0x1000 - kSize && instructionAt(pc) == kSyscall)
+            {
+                inKernel = true;
+#if defined(__x86_64__)
+                call = rax;
+#else
+                call = static_cast<uint64_t>(uc->uc_mcontext.regs[8]);
+#endif
+            }
+            else if ((pc & 0xFFF) >= kSize && static_cast<int64_t>(rax) == -EINTR && instructionAt(pc - kSize) == kSyscall)
+            {
+                inKernel = true; // (the instruction before is on the same page: read only what is mapped)
+#if !defined(__x86_64__)
+                call = static_cast<uint64_t>(uc->uc_mcontext.regs[8]); // x8 keeps the number
+#endif
+            }
+            if (inKernel && pc <= kPcBits)
+                pc |= kInKernel | (std::min<uint64_t>(call, kUnknownCall) << 48);
+            g_signalPc.store(pc, std::memory_order_relaxed);
             g_signalDone.store(true, std::memory_order_release);
         }
 
@@ -114,6 +167,26 @@ namespace bozo::app::profiler
             return nullptr;
         }
 
+#if BOZO_PROFILER_LINUX
+        // The system call a thread is in (/proc/self/task/<tid>/syscall: its number, "running" or -1), or kUnknownCall.
+        // Asked for a sample whose call ended with EINTR: the thread is back in the same wait by now, as a rule.
+        uint64_t callOf(pid_t tid)
+        {
+            char path[64];
+            std::snprintf(path, sizeof path, "/proc/self/task/%d/syscall", static_cast<int>(tid));
+            const int fd = open(path, O_RDONLY | O_CLOEXEC);
+            if (fd < 0)
+                return kUnknownCall;
+            char text[32];
+            const ssize_t n = read(fd, text, sizeof text - 1);
+            close(fd);
+            if (n <= 0 || text[0] < '0' || text[0] > '9')
+                return kUnknownCall;
+            text[n] = 0;
+            return std::strtoull(text, nullptr, 10);
+        }
+#endif
+
         // One instruction pointer of a thread (0: none read).
         uint64_t sample(Sampled &t)
         {
@@ -133,16 +206,20 @@ namespace bozo::app::profiler
             return pc;
 #elif BOZO_PROFILER_LINUX
             g_signalDone.store(false, std::memory_order_relaxed);
+            g_signalTarget.store(t.thread, std::memory_order_release);
             if (pthread_kill(t.thread, SIGPROF) != 0)
                 return 0;
             const auto limit = Clock::now() + std::chrono::milliseconds(5);
             while (!g_signalDone.load(std::memory_order_acquire))
             {
                 if (Clock::now() > limit)
-                    return 0; // (a thread blocked with the signal masked: no sample)
+                    return 0; // (a thread with the signal blocked: registerThread unblocks it; no sample)
                 sched_yield();
             }
-            return g_signalPc.load(std::memory_order_relaxed);
+            uint64_t pc = g_signalPc.load(std::memory_order_relaxed);
+            if ((pc & kInKernel) && ((pc >> 48) & kUnknownCall) == kUnknownCall)
+                pc = (pc & ~(kUnknownCall << 48)) | (std::min<uint64_t>(callOf(t.tid), kUnknownCall) << 48);
+            return pc;
 #else
             (void)t;
             return 0;
@@ -448,9 +525,56 @@ namespace bozo::app::profiler
                 &look);
             return look.name;
         }
+
+        // A system call's number as a wait the report can name.
+        std::string kernelCall(uint64_t call)
+        {
+            switch (call)
+            {
+            case SYS_futex: return "futex (a lock or condition wait)";
+            case SYS_restart_syscall: return "a timed wait restarted (restart_syscall)";
+#ifdef SYS_poll
+            case SYS_poll:
+#endif
+            case SYS_ppoll: return "poll (waiting on files or devices)";
+#ifdef SYS_epoll_wait
+            case SYS_epoll_wait:
+#endif
+#ifdef SYS_epoll_pwait2
+            case SYS_epoll_pwait2:
+#endif
+            case SYS_epoll_pwait: return "epoll_wait (waiting for events)";
+#ifdef SYS_select
+            case SYS_select:
+#endif
+            case SYS_pselect6: return "select (waiting on files)";
+            case SYS_nanosleep:
+            case SYS_clock_nanosleep: return "a sleep (nanosleep)";
+            case SYS_sched_yield: return "sched_yield";
+            case SYS_read: return "read";
+            case SYS_write: return "write";
+            case SYS_ioctl: return "ioctl (a device's driver)";
+            case SYS_recvmsg: return "recvmsg";
+            case SYS_recvfrom: return "recvfrom";
+            case SYS_sendmsg: return "sendmsg";
+            case kUnknownCall: return "a blocking system call (ended by the sampler's signal)";
+            default: return "system call " + std::to_string(call);
+            }
+        }
+
+        // "<library>: in the kernel, <call>": a sample of a thread waiting in a system call.
+        std::string kernelWait(uint64_t pc, uint64_t call)
+        {
+            std::string module = "[unknown]";
+            Dl_info info{};
+            if (dladdr(reinterpret_cast<void *>(pc), &info) && info.dli_fname)
+                module = std::filesystem::path(info.dli_fname).filename().string();
+            return module + ": in the kernel, " + kernelCall(call);
+        }
 #else
         Symbols loadSymbols() { return {}; }
         std::string moduleOf(uint64_t) { return "[unknown]"; }
+        std::string kernelWait(uint64_t, uint64_t call) { return "in the kernel, system call " + std::to_string(call); }
 #endif
 
         const Symbols &symbols()
@@ -465,6 +589,8 @@ namespace bozo::app::profiler
 
         std::string nameOf(uint64_t pc, std::unordered_map<std::string, std::string> &readableNames)
         {
+            if (pc & kInKernel)
+                return kernelWait(pc & kPcBits, (pc >> 48) & 0x7FFF);
             const Symbols &s = symbols();
             if (pc < s.begin || pc >= s.end)
                 return moduleOf(pc);
@@ -507,6 +633,14 @@ namespace bozo::app::profiler
 #elif BOZO_PROFILER_LINUX
         installHandler();
         t->thread = pthread_self();
+        t->tid = static_cast<pid_t>(::syscall(SYS_gettid));
+        // A thread may start with SIGPROF blocked: SDL's threads do (SDL_CreateThread blocks the asynchronous signals,
+        // SIGPROF among them, on every thread it makes), and the window's game thread is one. Unanswered, each tick
+        // waited 5 ms for it and took no sample: the game thread had none, the others a sixth of theirs.
+        sigset_t profiling;
+        sigemptyset(&profiling);
+        sigaddset(&profiling, SIGPROF);
+        pthread_sigmask(SIG_UNBLOCK, &profiling, nullptr);
 #endif
         if (g_running.load(std::memory_order_relaxed))
             t->pcs.reserve(kSamplesPerThread);
