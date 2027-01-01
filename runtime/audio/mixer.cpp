@@ -229,6 +229,11 @@ namespace bozo::audio
         std::lock_guard<std::mutex> lock(m_mutex);
         return static_cast<uint16_t>(std::min<int32_t>(std::abs(m_groups[group].voices[voice].volume[side].level) >> 1, 0x7FFF));
     }
+    int16_t Mixer::currentLevel(int group, int voice, int side) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return static_cast<int16_t>(std::clamp<int32_t>(m_groups[group].voices[voice].volume[side].level, -0x8000, 0x7FFF));
+    }
     uint16_t Mixer::pitch(int group, int voice) const
     {
         std::lock_guard<std::mutex> lock(m_mutex);

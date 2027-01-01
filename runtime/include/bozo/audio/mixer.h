@@ -63,6 +63,9 @@ namespace bozo::audio
         uint16_t volume(int group, int voice, int side) const;
         // The voice's current volume on a side, 0..0x7FFF: its setting, or where its sweep has brought it (bit 15).
         uint16_t currentVolume(int group, int voice, int side) const;
+        // The voice's volume level on a side as the SPU2 holds it and answers VOLXL/VOLXR: a fixed volume's value << 1,
+        // or where its sweep has brought it; negative in a negative phase. No envelope in it (ENVX is apart).
+        int16_t currentLevel(int group, int voice, int side) const;
         uint16_t pitch(int group, int voice) const;
         uint16_t adsr(int group, int voice, int word) const;
         uint16_t envelope(int group, int voice) const; // ENVX: the envelope's level now (0..0x7FFF)

@@ -153,16 +153,16 @@ namespace bozo::audio
             case kAdsr1: return m_mixer.adsr(core, voice, 0);
             case kAdsr2: return m_mixer.adsr(core, voice, 1);
             case kEnvX: return m_mixer.envelope(core, voice);
-            // VOLXL / VOLXR: the voice's current volume, as the SPU2 reports it: its volume (where a sweep has brought it,
-            // bit 15) scaled by its envelope (ENVX). 0 once a released voice's envelope has ended or a decreasing sweep
-            // has run down (Capcom's SNDDRVCD sweeps a voice's volume down and waits for that before reusing it).
+            // VOLXL / VOLXR: the voice's current volume as the SPU2 reports it: the level its volume register holds, a
+            // fixed volume's value << 1 or where a sweep has brought it (bit 15), as 16 bits; the envelope (ENVX) is not
+            // in it. 0 once a decreasing sweep has run down (Capcom's SNDDRVCD sweeps a voice's volume down and waits for
+            // that before reusing it). Tak's sound driver reads it each tick and sweeps a voice up while it is below the
+            // volume it wants: scaled by ENVX it stayed below, the sweep ran up and a fixed write pulled it back, a 15 Hz
+            // wobble on the voice.
             case kVolXL:
             case kVolXR:
-            {
                 sync();
-                const uint32_t level = m_mixer.currentVolume(core, voice, (entry & 0xFF00u) == kVolXL ? 0 : 1);
-                return (level * (m_mixer.envelope(core, voice) & 0x7FFFu)) / 0x7FFFu;
-            }
+                return static_cast<uint16_t>(m_mixer.currentLevel(core, voice, (entry & 0xFF00u) == kVolXL ? 0 : 1));
             default: break;
             }
         }
