@@ -6,7 +6,9 @@
 // each registered thread's instruction pointer about every millisecond (Windows: the thread suspended for the read;
 // Linux: a SIGPROF the thread answers from its handler); a profile counts the samples by function, named from the
 // executable's own symbol table (PE/COFF or ELF, demangled), a sample in a system library by the library's export it
-// falls after ("ntdll.dll!NtWaitForSingleObject": a thread waiting).
+// falls after ("ntdll.dll!NtWaitForSingleObject": a thread waiting). On Linux a sample of a thread waiting in a system
+// call is named by the call ("libc.so.6: in the kernel, futex (a lock or condition wait)"): the C library's own wait
+// code has no exported name. registerThread unblocks SIGPROF on its thread (SDL's threads start with it blocked).
 // Only the function a sample falls in counts ("self" time): no call stacks.
 //
 // The window registers its game thread as "game" and its own (the renderer's, the present's) as "window"; a port registers its own workers (registerThread on that thread).
