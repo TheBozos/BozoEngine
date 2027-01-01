@@ -365,7 +365,11 @@ namespace bozo::libs
             int32_t r = -4;
             if (it != l.mc.files.end())
             {
-                l.mc.card(it->second.port).changed(it->second.path);
+                // Written back only when opened for writing (sceMcWrite already writes its bytes through): a file
+                // opened to be read keeps its host file, and so its date, as a card keeps a save's date when the
+                // game reads it.
+                if (it->second.mode & (0x2 | 0x400)) // (TRUNC emptied it when it was opened)
+                    l.mc.card(it->second.port).changed(it->second.path);
                 l.mc.files.erase(it);
                 r = 0;
             }

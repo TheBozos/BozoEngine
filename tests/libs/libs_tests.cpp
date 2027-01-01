@@ -557,6 +557,27 @@ void nativeCardFlushPersistence() {
         eq("flushed save reload bytes",std::memcmp(m.rt->memory.ram()+0x111000,"native-save",11),0);
         m.call("sceMcClose",{uint32_t(fd)});m.result();
     }
+    {
+        // A save read and closed keeps its host file's date (a card's save date does not move when the game reads it).
+        const auto old=std::filesystem::file_time_type::clock::now()-std::chrono::hours(48);
+        std::filesystem::last_write_time(root/"mc0"/"save",old);
+        Machine m;m.libs.mc.hostDirectory=root.string();
+        m.call("sceMcGetInfo",{0,0,0,0,0});m.result();
+        m.string(0x110000,"save");m.call("sceMcOpen",{0,0,0x110000,1});const auto fd=m.result();
+        m.call("sceMcRead",{uint32_t(fd),0x111000,64});eq("read to keep its date",m.result(),11);
+        m.call("sceMcClose",{uint32_t(fd)});eq("close after reading",m.result(),0);
+        eq("a read save's date kept",std::filesystem::last_write_time(root/"mc0"/"save")==old,1);
+        m.call("sceMcOpen",{0,0,0x110000,2});const auto wd=m.result();
+        m.string(0x111000,"NATIVE");m.call("sceMcWrite",{uint32_t(wd),0x111000,6});eq("write over",m.result(),6);
+        m.call("sceMcClose",{uint32_t(wd)});m.result();
+        std::ifstream in(root/"mc0"/"save",std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)),{});
+        eq("a written save written back",bytes=="NATIVE-save",1);
+        eq("a written save's date moves",std::filesystem::last_write_time(root/"mc0"/"save")!=old,1);
+        m.call("sceMcOpen",{0,0,0x110000,0x401});const auto td=m.result(); // read only, but TRUNC empties it
+        m.call("sceMcClose",{uint32_t(td)});m.result();
+        eq("a save emptied by its open is written back",std::filesystem::file_size(root/"mc0"/"save"),0);
+    }
     std::filesystem::remove(root/"mc0"/"save");
     std::filesystem::remove(root/"mc0");std::filesystem::remove(root/"mc1");std::filesystem::remove(root);
 }
