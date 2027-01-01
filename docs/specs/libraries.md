@@ -1502,7 +1502,10 @@ not 0 and 989SND keeps the voice (15.12). (`testRelease`: 7 after 16,383 samples
 
 **Volumes.** A voice, master or effect volume with bit 15 clear is fixed (level = value << 1); with bit 15 a sweep
 (bit 14 exponential, 13 decreasing, 12 negative phase, rate bits 0-6) stepping each sample by the envelope step above.
-VOLXL/VOLXR (0x600, 0x700) answer the setting & 0x7FFF, not the swept level. The sound data input's volume is BVOL;
+VOLXL/VOLXR (0x600, 0x700) answer the level the volume holds, as 16 bits: a fixed volume's value << 1 (negative
+in a negative phase), or where a sweep has brought it; the envelope (ENVX) is not in it. A
+driver may poll it: Capcom's SNDDRVCD waits for a decreasing sweep to reach 0; Tak's STREAM.IRX sweeps a voice up while
+it is below the volume it wants, then writes the volume fixed. The sound data input's volume is BVOL;
 AVOL is kept and answered as set, without effect.
 
 **libsd's other answers.** sceSdVoiceTrans copies at once and returns the size (mode 2: 0); the channel's transfer

@@ -658,6 +658,65 @@ static void testTamperedState()
     eq("more halves waiting than there are: one count for each core", two - three, 2);
 }
 
+// VOLXL / VOLXR through sceSdGetParam: the level the voice's volume holds (a fixed value << 1, or where a sweep has
+// brought it), as the SPU2 answers it; the envelope (ENVX) is not in it. Tak's sound driver sweeps a voice up while its
+// VOLX is below the volume it wants, so an answer scaled by ENVX made a 15 Hz wobble on its sounds.
+static void testVolumeReadback()
+{
+    Mixer m;
+    Host host;
+    Libsd sd(m, host);
+    m.setClocked(true);
+    uint32_t r = 0;
+    const uint32_t none[5] = {};
+    sd.call(4u, none, 0u, r);
+    m.advanceTo(0u);
+    writeTone(m, 0x5000u, 4000u, true);
+    const uint32_t voice = 3u << 1u;
+    auto set = [&](uint32_t entry, uint32_t value)
+    {
+        const uint32_t a[5] = {entry, value};
+        sd.call(5u, a, 0u, r);
+    };
+    auto get = [&](uint32_t entry)
+    {
+        const uint32_t a[5] = {entry};
+        sd.call(6u, a, 0u, r);
+        return static_cast<long long>(r);
+    };
+    auto at = [&](uint64_t sample) { host.cycle = 768u * sample; };
+    at(0u);
+    set(0x0200u | voice, 0x1000u);
+    set(0x0300u | voice, 0x00FFu); // attack at once, sustain held
+    set(0x0400u | voice, 0x1FCDu); // release linear: -8 every 4 samples
+    set(0x0000u | voice, 0x1CABu);
+    set(0x0100u | voice, 0x0800u);
+    const uint32_t ssa[5] = {0x2040u | voice, 0x5000u};
+    sd.call(9u, ssa, 0u, r);
+    const uint32_t kon[5] = {0x1500u, 1u << 3u};
+    sd.call(7u, kon, 0u, r);
+    at(100u);
+    eq("VOLXL of a fixed volume: its value << 1", get(0x0600u | voice), 0x3956);
+    eq("VOLXR likewise", get(0x0700u | voice), 0x1000);
+    const uint32_t koff[5] = {0x1600u, 1u << 3u};
+    sd.call(7u, koff, 0u, r);
+    at(100u + 8000u);
+    const long long envx = get(0x0500u | voice);
+    eq("the envelope is half way down its release", envx > 0x2000 && envx < 0x6000, 1);
+    eq("VOLXL is not scaled by ENVX", get(0x0600u | voice), 0x3956);
+    set(0x0000u | voice, 0x802Bu); // linear increase, rate 0x2B: +8 a sample from where the volume is
+    at(100u + 8000u + 100u);
+    eq("VOLXL follows a sweep up (100 samples of +8)", get(0x0600u | voice), 0x3956 + 800);
+    at(100u + 8000u + 3000u);
+    eq("the sweep stops at 0x7FFF", get(0x0600u | voice), 0x7FFF);
+    set(0x0000u | voice, 0xE010u); // exponential decrease (Capcom's SNDDRVCD stops a voice so and waits for 0)
+    at(100u + 8000u + 3000u + 48000u);
+    eq("VOLXL reaches 0 after a decreasing sweep", get(0x0600u | voice), 0);
+    set(0x0100u | voice, 0x7000u); // a fixed volume with bit 14: negative phase
+    at(100u + 8000u + 3000u + 48001u);
+    eq("VOLXR of a negative volume: its 16 bits", get(0x0700u | voice), 0xE000);
+}
+
 int main()
 {
     testTamperedState();
@@ -670,6 +729,7 @@ int main()
     testClock();
     testInitMixing();
     testLibsd();
+    testVolumeReadback();
     testReference();
     testGaussian();
     if (g_failures != 0)
