@@ -1644,11 +1644,14 @@ namespace bozo::libs::snd989
                 return;
             streaming = true;
             const uint32_t size = bufBytes / 4096 * 4096;
-            S.assign(n, Handler{});
-            for (uint32_t i = 0; i < n; ++i)
+            if (S.size() != n) // opened again: the handles go on counting, so an old one names no new stream
             {
-                S[i].handle = i << 16 | 0x04000001u;
-                S[i].type = 4;
+                S.assign(n, Handler{});
+                for (uint32_t i = 0; i < n; ++i)
+                {
+                    S[i].handle = i << 16 | 0x04000001u;
+                    S[i].type = 4;
+                }
             }
             for (uint32_t i = 0; i < n; ++i)
             {
@@ -1662,6 +1665,31 @@ namespace bozo::libs::snd989
                 b->req[1].iop.assign(size / 2, 0);
                 buffers.push_back(std::move(b));
             }
+        }
+        // CloseVAGStreaming (0x35): the streams stopped, their voices silent, and their buffers given back with the sound
+        // memory they took. It has to be: TMB closes the streams to load its menu, whose music (SHELLMUS.BNK) alone takes
+        // 1.28 of the 2 MB. With the six buffers of a match still there (368 KB) no free piece was long enough, the music's
+        // samples were left out, and its notes played whatever lay at the start of the sound memory.
+        void closeStreaming()
+        {
+            if (!streaming)
+                return;
+            uint32_t playing[2] = {};
+            for (const auto &b : buffers)
+                if (!(b->flags & 1) && b->voice >= 0 && b->voice < kVoices)
+                    playing[b->voice / 24] |= 1u << (b->voice % 24);
+            for (Handler &s : S)
+                if (s.used)
+                    stopStream(s.handle);
+            silenceMask(playing);
+            keyOns.clear();
+            pendingStarts.clear();
+            refills.clear();
+            for (auto &b : buffers)
+                if (b->spuA)
+                    spuFree(b->spuA, b->size);
+            buffers.clear();
+            streaming = false;
         }
         Buffer *freeBuffer(Buffer *after = nullptr)
         {
@@ -2561,12 +2589,7 @@ namespace bozo::libs::snd989
                     if (s.used)
                         stopStream(s.handle);
                 return false;
-            case 0x35: // CloseVAGStreaming: the streams stopped (their SPU buffers kept: a later InitVAGStreamingEx reuses
-                       // them; what the driver does with SPU memory there is not settled)
-                for (Handler &s : S)
-                    if (s.used)
-                        stopStream(s.handle);
-                return false;
+            case 0x35: closeStreaming(); return false;
             default:
             {
                 // Commands this driver does not know are dropped, as the original does; say so once for each id.
@@ -3015,6 +3038,12 @@ namespace bozo::libs::snd989
         b->programs = le32(&b->h[0x20]);
         b->spuBytes = static_cast<uint32_t>(samples.size());
         b->spu = I.spuAlloc(b->spuBytes);
+        if (!b->spu && b->spuBytes)
+        {
+            // Without its samples a bank would play whatever lies at the start of the sound memory: it stays silent.
+            std::fprintf(stderr, "[bozo:snd989] no sound memory for the bank at 0x%x (%u bytes): it stays silent\n", address, b->spuBytes);
+            b->soundCount = 0;
+        }
         m_now = m_clock;
         bringUp(m_now);
         if (b->spu && !samples.empty() && samples.size() <= m_ram.size() - kUploadArea)
