@@ -141,9 +141,11 @@ def main():
                 f'set(CMAKE_C_COMPILER "{MINGW}gcc")\nset(CMAKE_CXX_COMPILER "{MINGW}g++")\n'
                 f'set(CMAKE_RC_COMPILER "{MINGW}windres")\nset(CMAKE_AR "{MINGW}ar")\n'
                 f'set(CMAKE_RANLIB "{MINGW}ranlib")\nset(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n')
+    # (02/01/2027) no Python3_EXECUTABLE given to the port: one given here is a choice the engine keeps, so the port's
+    # packs ran under the image's CPython; without it the engine gives the port its PyPy (cmake/build_python.cmake)
     configure = (['cmake', '-S', SOURCE, '-B', BUILD, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
                   f'--toolchain={toolchain}', f'-DBOZO_ENGINE_DIR={ENGINE}', '-DBOZO_BUILD_TOOLS=OFF',
-                  '-DBUILD_TESTING=OFF', f'-DPython3_EXECUTABLE={shutil.which("python3")}',
+                  '-DBUILD_TESTING=OFF',
                   f'-DBOZO_FFMPEG_ROOT={os.environ["BOZO_FFMPEG_ROOT"]}'] + args +
                  os.environ.get('BOZO_FETCH_ARGS', '').split() + os.environ.get('BOZO_CMAKE_ARGS', '').split())
     log = open(os.path.join(WORK, 'game-configure.log'), 'w')
