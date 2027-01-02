@@ -3117,6 +3117,20 @@ namespace bozo::libs::snd989
                         I.stopHandler(h, true);
                     h = next;
                 }
+                // A MIDI note the sequence released (key off, still in its release) is no longer in its handler's
+                // mask, so the stop above leaves it playing from the bank's sound memory that the next bank loaded
+                // overwrites (the menu's, after a match): it came out as noise. Silence every voice whose tone record
+                // is in the bank now gone.
+                const uint8_t *lo = b->h.data(), *hi = lo + b->h.size();
+                for (int v = 0; v < kVoices && !b->h.empty(); ++v)
+                {
+                    const uint8_t *tone = I.V[v].tone;
+                    if (I.V[v].state == 0 || !tone || tone < lo || tone >= hi)
+                        continue;
+                    uint32_t bit[2] = {};
+                    bit[v / 24] = 1u << (v % 24);
+                    I.silenceMask(bit);
+                }
                 if ((*it)->spu)
                     I.spuFree((*it)->spu, (*it)->spuBytes);
                 std::erase_if(I.blocks, [&](const Impl::Block &k) { return k.owner == b; });
