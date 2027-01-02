@@ -849,6 +849,35 @@ namespace bozo::libs::snd989
                 pendingKon[v / 24] &= ~bit;
             }
         }
+        // Part A 2.3: the held voices go to silence without KeyOff; the handler keeps them in its mask, so the
+        // continue puts back the volume and pitch they had (a voice taken while paused leaves the mask and stays out).
+        void pauseMask(const uint32_t m[2])
+        {
+            sd().begin();
+            for (int v = 0; v < kVoices; ++v)
+            {
+                if (!(m[v / 24] & (1u << (v % 24))))
+                    continue;
+                sd().setParam(entry(v, kVolL), 0);
+                sd().setParam(entry(v, kVolR), 0);
+                sd().setParam(entry(v, kPitch), 0);
+            }
+            sd().end();
+        }
+        void resumeMask(const uint32_t m[2])
+        {
+            sd().begin();
+            for (int v = 0; v < kVoices; ++v)
+            {
+                Voice &x = V[v];
+                if (!(m[v / 24] & (1u << (v % 24))) || !x.tone)
+                    continue;
+                sd().setParam(entry(v, kVolL), static_cast<uint16_t>(groupScale(x.volL, x.group)) >> 1);
+                sd().setParam(entry(v, kVolR), static_cast<uint16_t>(groupScale(x.volR, x.group)) >> 1);
+                sd().setParam(entry(v, kPitch), voicePitch(x.tone, x.pb, x.pm, x.note, x.fine));
+            }
+            sd().end();
+        }
         template <class F> void forMask(const Handler &h, F f)
         {
             const uint32_t mm[2] = {h.mask[0], h.mask[1]};
@@ -935,6 +964,22 @@ namespace bozo::libs::snd989
             else
                 keyOffMask(h->mask);
             freeHandler(h);
+        }
+        // PauseSound (0x13) / ContinueSound (0x14): programs and MIDI sequences (Part B 4.3). Streams have their own
+        // pauseStream / continueStream (0x2d / 0x2e).
+        void pauseHandler(Handler *h)
+        {
+            if (!h || h->type == 4)
+                return;
+            h->flags |= 2;
+            pauseMask(h->mask);
+        }
+        void resumeHandler(Handler *h)
+        {
+            if (!h || h->type == 4)
+                return;
+            resumeMask(h->mask);
+            h->flags &= ~2u;
         }
 
         // ---- programs (Part A 6) ----
@@ -1599,11 +1644,14 @@ namespace bozo::libs::snd989
                 return;
             streaming = true;
             const uint32_t size = bufBytes / 4096 * 4096;
-            S.assign(n, Handler{});
-            for (uint32_t i = 0; i < n; ++i)
+            if (S.size() != n) // opened again: the handles go on counting, so an old one names no new stream
             {
-                S[i].handle = i << 16 | 0x04000001u;
-                S[i].type = 4;
+                S.assign(n, Handler{});
+                for (uint32_t i = 0; i < n; ++i)
+                {
+                    S[i].handle = i << 16 | 0x04000001u;
+                    S[i].type = 4;
+                }
             }
             for (uint32_t i = 0; i < n; ++i)
             {
@@ -1617,6 +1665,31 @@ namespace bozo::libs::snd989
                 b->req[1].iop.assign(size / 2, 0);
                 buffers.push_back(std::move(b));
             }
+        }
+        // CloseVAGStreaming (0x35): the streams stopped, their voices silent, and their buffers given back with the sound
+        // memory they took. It has to be: TMB closes the streams to load its menu, whose music (SHELLMUS.BNK) alone takes
+        // 1.28 of the 2 MB. With the six buffers of a match still there (368 KB) no free piece was long enough, the music's
+        // samples were left out, and its notes played whatever lay at the start of the sound memory.
+        void closeStreaming()
+        {
+            if (!streaming)
+                return;
+            uint32_t playing[2] = {};
+            for (const auto &b : buffers)
+                if (!(b->flags & 1) && b->voice >= 0 && b->voice < kVoices)
+                    playing[b->voice / 24] |= 1u << (b->voice % 24);
+            for (Handler &s : S)
+                if (s.used)
+                    stopStream(s.handle);
+            silenceMask(playing);
+            keyOns.clear();
+            pendingStarts.clear();
+            refills.clear();
+            for (auto &b : buffers)
+                if (b->spuA)
+                    spuFree(b->spuA, b->size);
+            buffers.clear();
+            streaming = false;
         }
         Buffer *freeBuffer(Buffer *after = nullptr)
         {
@@ -1915,15 +1988,42 @@ namespace bozo::libs::snd989
             if (!L || (L->flags & 0x10) || s->flags != 0)
                 return;
             s->flags |= 2;
+            sd().begin();
             for (Buffer *b : {L, L->R})
             {
-                if (!b)
+                if (!b || b->voice < 0 || b->voice >= kVoices)
                     continue;
                 b->flags |= 0x10;
                 sd().setParam(entry(b->voice, kVolL), 0);
                 sd().setParam(entry(b->voice, kVolR), 0);
                 sd().setParam(entry(b->voice, kPitch), 0);
             }
+            sd().end();
+        }
+        // Part C 4.2: the stream goes on where it stopped (its handle stayed valid while paused).
+        void continueStream(uint32_t handle)
+        {
+            Handler *s = lookup(handle);
+            if (!s)
+                return;
+            Buffer *L = s->bufL;
+            if (!L || !((L->flags & 0x10) || (s->flags & 2)))
+                return;
+            s->flags &= ~2u;
+            sd().begin();
+            for (Buffer *b : {L, L->R})
+            {
+                if (!b)
+                    continue;
+                b->flags &= ~0x10u;
+                if (!(b->flags & 4) || b->voice < 0 || b->voice >= kVoices)
+                    continue; // the voice was not set up yet: keyOnStream uses the normal volumes
+                const Voice &x = V[b->voice];
+                sd().setParam(entry(b->voice, kVolL), static_cast<uint16_t>(groupScale(x.volL, x.group)) >> 1);
+                sd().setParam(entry(b->voice, kVolR), static_cast<uint16_t>(groupScale(x.volR, x.group)) >> 1);
+                sd().setParam(entry(b->voice, kPitch), b->pitch);
+            }
+            sd().end();
         }
         void streamVolPan(Handler *s, int32_t vol, int32_t pan)
         {
@@ -2442,21 +2542,69 @@ namespace bozo::libs::snd989
                 result = a[0];
                 return true;
             }
+            case 0x13:
+                if (Handler *h = lookup(a[0]))
+                    pauseHandler(h);
+                return false;
+            case 0x14:
+                if (Handler *h = lookup(a[0]))
+                    resumeHandler(h);
+                return false;
+            case 0x16:
+            {
+                // PauseAllSoundsInGroup: every active sound (program, MIDI or stream) of a group in the mask.
+                const uint32_t groups = a[0];
+                for (Handler *h = hHead; h; h = h->next)
+                {
+                    if (!(groups & (1u << (static_cast<uint32_t>(h->group) & 31u))) || (h->flags & 2))
+                        continue;
+                    if (h->type == 4)
+                        pauseStream(h->handle);
+                    else
+                        pauseHandler(h);
+                }
+                return false;
+            }
+            case 0x17:
+            {
+                // ContinueAllSoundsInGroup: only the sounds paused above (a sound started since keeps playing).
+                const uint32_t groups = a[0];
+                for (Handler *h = hHead; h; h = h->next)
+                {
+                    if (!(groups & (1u << (static_cast<uint32_t>(h->group) & 31u))) || !(h->flags & 2))
+                        continue;
+                    if (h->type == 4)
+                        continueStream(h->handle);
+                    else
+                        resumeHandler(h);
+                }
+                return false;
+            }
             case 0x2a: initStreaming(a[0], a[1]); return false;
             case 0x2c: result = playStream(a); return true;
             case 0x2d: pauseStream(a[0]); return false;
+            case 0x2e: continueStream(a[0]); return false;
             case 0x34:
                 for (Handler &s : S)
                     if (s.used)
                         stopStream(s.handle);
                 return false;
-            case 0x35: // CloseVAGStreaming: the streams stopped (their SPU buffers kept: a later InitVAGStreamingEx reuses
-                       // them; what the driver does with SPU memory there is not settled)
-                for (Handler &s : S)
-                    if (s.used)
-                        stopStream(s.handle);
+            case 0x35: closeStreaming(); return false;
+            default:
+            {
+                // Commands this driver does not know are dropped, as the original does; say so once for each id.
+                // Bank load and unload (0x03, 0x06) are handled by the SndDriver, not here.
+                if (id != 0x03 && id != 0x06)
+                {
+                    static bool logged[256] = {};
+                    if (id < 256 && !logged[id])
+                    {
+                        logged[id] = true;
+                        std::fprintf(stderr, "[bozo:snd989] unknown sound command 0x%02x ignored\n", id);
+                    }
+                }
                 return false;
-            default: return false;
+            }
             }
         }
         uint32_t reverbType[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, reverbArea[2] = {};
@@ -2890,6 +3038,12 @@ namespace bozo::libs::snd989
         b->programs = le32(&b->h[0x20]);
         b->spuBytes = static_cast<uint32_t>(samples.size());
         b->spu = I.spuAlloc(b->spuBytes);
+        if (!b->spu && b->spuBytes)
+        {
+            // Without its samples a bank would play whatever lies at the start of the sound memory: it stays silent.
+            std::fprintf(stderr, "[bozo:snd989] no sound memory for the bank at 0x%x (%u bytes): it stays silent\n", address, b->spuBytes);
+            b->soundCount = 0;
+        }
         m_now = m_clock;
         bringUp(m_now);
         if (b->spu && !samples.empty() && samples.size() <= m_ram.size() - kUploadArea)
@@ -2991,6 +3145,20 @@ namespace bozo::libs::snd989
                     if (h->bank == b)
                         I.stopHandler(h, true);
                     h = next;
+                }
+                // A MIDI note the sequence released (key off, still in its release) is no longer in its handler's
+                // mask, so the stop above leaves it playing from the bank's sound memory that the next bank loaded
+                // overwrites (the menu's, after a match): it came out as noise. Silence every voice whose tone record
+                // is in the bank now gone.
+                const uint8_t *lo = b->h.data(), *hi = lo + b->h.size();
+                for (int v = 0; v < kVoices && !b->h.empty(); ++v)
+                {
+                    const uint8_t *tone = I.V[v].tone;
+                    if (I.V[v].state == 0 || !tone || tone < lo || tone >= hi)
+                        continue;
+                    uint32_t bit[2] = {};
+                    bit[v / 24] = 1u << (v % 24);
+                    I.silenceMask(bit);
                 }
                 if ((*it)->spu)
                     I.spuFree((*it)->spu, (*it)->spuBytes);
